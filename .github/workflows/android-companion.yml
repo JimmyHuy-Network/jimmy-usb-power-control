@@ -94,7 +94,15 @@ jobs:
   android-startup:
     needs: debug
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: '37.0'
+            sdk: '37'
+          - image: '35'
+            sdk: '35'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,13 +126,19 @@ jobs:
           pattern: Jimmy-USB-Power-Control-debug-*
           path: apk
           merge-multiple: true
-      - name: Run launcher and USB service checks on Android 17
+      - name: Start ADB before booting the emulator
+        run: adb start-server
+      - name: Run launcher and USB service checks
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
-          system-image-api-level: '37.0'
+          system-image-api-level: '${{ matrix.image }}'
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-boot-timeout: 480
-          script: bash android/tests/emulator_smoke.sh
+          emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 360
+          script: bash android/tests/emulator_smoke.sh '${{ matrix.sdk }}'

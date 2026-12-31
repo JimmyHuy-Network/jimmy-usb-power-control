@@ -4,7 +4,7 @@ set -euo pipefail
 package=io.jimmy.usbpower
 apk=Jimmy-USB-Power-Control-debug.apk
 (cd apk && sha256sum -c SHA256SUMS)
-adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 37
+adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx -- "$1"
 adb install "apk/$apk"
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package"
 
@@ -46,7 +46,7 @@ if grep -F "Process: $package," <<< "$crash"; then
   exit 1
 fi
 
-# Verify the Android 17 USB service command on an emulator-only port.
+# Verify the USB service command on an emulator-only port.
 port=usb-power-ci
 trap 'adb shell dumpsys usb remove-port "$port" >/dev/null || true' EXIT
 adb shell dumpsys usb add-port "$port" dual
