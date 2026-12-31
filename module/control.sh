@@ -309,12 +309,25 @@ set_mode() {
     err "Mode change failed. Check actual USB status."
 }
 
-take_lock() {
-    exec 9>"$STATE/control.lock"
+# mksh can close descriptors above 2 when launching an external command.
+# Pass a duplicate on stdin to flock. The shell keeps the original open for
+# the whole critical section, so the kernel releases it on process exit.
+acquire_lock() {
     attempts=0
-    until flock -n 9; do
+    while :; do
+        if detail=$(flock -n 0 2>&1); then
+            return 0
+        else
+            lock_rc=$?
+        fi
+        # Toybox reports contention with a silent exit 1. EBADF also
+        # returns 1, but includes a diagnostic and must fail immediately.
+        if [ "$lock_rc" != 1 ] || [ -n "$detail" ]; then
+            err "USB $1 lock failed (exit $lock_rc): $detail"
+            return 1
+        fi
         attempts=$((attempts+1))
-        [ "$attempts" -lt 10 ] || { err "USB controller busy"; return 1; }
+        [ "$attempts" -lt "$2" ] || { err "USB $1 busy"; return 1; }
         sleep 1
     done
 }
@@ -329,8 +342,8 @@ needs_check() {
     return 1
 }
 monitor() {
-    exec 8>"$STATE/monitor.lock"
-    flock -n 8 || return 1
+    exec 8<>"$STATE/monitor.lock" || return 1
+    acquire_lock monitor 1 <&8 || return 1
     printf '%s %s\n' "$BOOT_ID" "$$" > "$STATE/monitor" || return 1
     previous=
     while [ -d "$MODDIR" ]; do
@@ -339,14 +352,14 @@ monitor() {
         [ -n "$P" ] && [ -d "$P" ] || resolve_driver || P=
         read_driver || :
         if needs_check; then
-            if sh "$MODDIR/control.sh" reconcile >/dev/null; then
+            if sh "$MODDIR/control.sh" reconcile 8>&- >/dev/null; then
                 previous=$MODE
             else
                 previous=
             fi
         fi
         if [ -e "$MODDIR/remove" ] && [ ! -f "$STATE/session" ]; then break; fi
-        sleep 2
+        sleep 2 8>&-
     done
 }
 [ "$(id -u)" = 0 ] || { err "Magisk root required"; exit 1; }
@@ -366,7 +379,8 @@ if [ "$cmd" = status ]; then
     report
     exit "$rc"
 fi
-take_lock || exit 1
+exec 9<>"$STATE/control.lock" || exit 1
+acquire_lock controller 10 <&9 || exit 1
 rc=0
 reconcile || rc=1
 if [ "$rc" = 0 ]; then

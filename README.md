@@ -1,7 +1,7 @@
 # Jimmy USB Power Control
 
 Module Magisk cho Pixel 7 Pro (cheetah), Android 17 và driver MAX77759.
-Bản 1.0.4 đang thử nghiệm bằng mô phỏng. Chưa xác minh bản này trên điện thoại.
+Bản 1.0.5 đang thử nghiệm bằng mô phỏng. Chưa xác minh bản này trên điện thoại.
 
 ## Dùng và xem trạng thái
 
@@ -66,9 +66,9 @@ với ZIP từ 1.0.2 trở lên rồi khởi động lại. Không cần cài AP
 Từ 1.0.2, kết nối mạng và mở **Magisk → Modules**. Magisk đọc
 [update.json](https://github.com/JimmyHuy-Network/jimmy-usb-power-control/releases/latest/download/update.json)
 từ `updateJson` trong module.prop. Khi `versionCode` công khai lớn hơn số đang cài
-(ví dụ 104 > 103), chọn **Update**, xem thay đổi, cài đặt và khởi động lại.
+(ví dụ 105 > 104), chọn **Update**, xem thay đổi, cài đặt và khởi động lại.
 Nếu chưa thấy Update, mở lại Magisk và kiểm tra JSON. Bản nháp PR chưa xuất
-hiện trên kênh này. Bản thử 104 sẽ chỉ thấy bản mới có mã lớn hơn 104.
+hiện trên kênh này. Bản thử 105 sẽ chỉ thấy bản mới có mã lớn hơn 105.
 Bộ theo dõi USB hoạt động ngoại tuyến. [Đặc tả Magisk](https://topjohnwu.github.io/Magisk/guides.html)
 
 ## Cơ chế và giới hạn
@@ -91,6 +91,14 @@ Bộ theo dõi USB hoạt động ngoại tuyến. [Đặc tả Magisk](https://
   có thể ghép vai trò nguồn và dữ liệu tùy khả năng của cổng.
   [UsbGadget GS201](https://android.googlesource.com/device/google/gs201/+/refs/heads/main/usb/gadget/UsbGadget.cpp)
   tháo rồi gắn lại gadget khi reset. Module để Android quản lý những chức năng này.
+
+## Khóa trên Android
+
+Từ 1.0.5, shell giữ tệp khóa mở và truyền bản sao cho `flock` qua đầu vào
+chuẩn. Cách này dùng được khi mksh đóng các số mô tả tệp riêng lúc chạy lệnh
+ngoài. Lệnh `set`, Action và tác vụ dọn phiên dùng chung một khóa. Bộ theo
+dõi có khóa riêng để chỉ một tiến trình hoạt động. Nếu lấy khóa lỗi, lệnh
+dừng trước khi ghi USB. Lệnh `status` vẫn đọc được trạng thái.
 
 ## Kiểm tra và phát hành
 
