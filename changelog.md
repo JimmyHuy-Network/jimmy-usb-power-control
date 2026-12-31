@@ -1,4 +1,4 @@
-# 1.0.2
+# 1.0.3
 
-Thêm cập nhật trực tiếp qua Magisk. Cài thủ công một lần từ 1.0.1.
-Giữ tùy chọn khôi phục hợp lệ khi nâng cấp. Không thay đổi cách điều khiển USB.
+Reset giới hạn do module đặt khi rút cáp. Sau khi cắm lại hoặc khởi động, chọn chế độ bằng Action.
+Nhường quyền điều khiển khi Android thay đổi giới hạn. Chặn nhận điện chỉ khi pin trên 15%.
