@@ -20,15 +20,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Check Magisk module CLI contract
         run: python3 android/tests/test_module_contract.py
       - name: Run Android unit tests and build debug APK
@@ -50,7 +53,7 @@ jobs:
           grep -Fx "sdkVersion:'26'" apk-badging.txt
           grep -Fx "targetSdkVersion:'35'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > apk-manifest.xml
+          apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'
           from xml.etree import ElementTree
 
