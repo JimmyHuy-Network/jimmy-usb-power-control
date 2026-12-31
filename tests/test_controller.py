@@ -168,7 +168,7 @@ class ControllerTest(Fixture):
                     self.run_command("reconcile")
                     self.check_mode("normal",0,0)
                     self.assertEqual(self.state()["SAVED_MODE"],"normal")
-                    self.assertIn("USB: Normal",self.description())
+                    self.assertIn("USB snapshot: Normal",self.description())
 
     def description(self):
         return (self.module/"module.prop").read_text()
@@ -200,7 +200,9 @@ class ControllerTest(Fixture):
 
     def test_native_enable_failure(self):
         (self.driver/"partial").touch()
-        self.run_command("set","data-only",ok=False)
+        p=self.run_command("set","data-only",ok=False)
+        self.assertIn("Partial Android limit",p.stderr)
+        self.assertNotIn("Trying missing",p.stdout)
         self.check_mode("normal",0,0)
         self.assertFalse((self.state_dir/"session").exists())
 
@@ -242,7 +244,7 @@ class ControllerTest(Fixture):
         self.assertEqual(initial.st_mtime_ns,prop.stat().st_mtime_ns)
         self.assertTrue((self.state_dir/"session").exists())
         self.run_command("reconcile")
-        self.assertIn("USB: Normal",self.description())
+        self.assertIn("USB snapshot: Normal",self.description())
         self.assertFalse((self.state_dir/"session").exists())
 
     def test_fail_closed_on_storage_or_service_failure(self):
@@ -286,7 +288,10 @@ class ControllerTest(Fixture):
 
     def test_unavailable_native_call_and_no_false_success(self):
         self.native.write_text("#!/bin/sh\nexit 0\n")
-        self.run_command("set","data-only",ok=False)
+        self.run_command("set","data-only")
+        self.check_mode("data-only",1,1)
+        self.partner.rmdir()
+        self.run_command("reconcile")
         self.check_mode("normal",0,0)
 
     def test_lost_driver_during_recovery(self):
@@ -329,7 +334,11 @@ class ControllerTest(Fixture):
             wait_for(lambda: str(service.pid) in (self.state_dir/"monitor").read_text().split())
             self.run_command("set","block-out")
             self.partner.rmdir()
-            wait_for(lambda: "USB: Normal" in self.description())
+            wait_for(lambda: "USB snapshot: Normal" in self.description())
+            # Force a stale on-disk snapshot without changing driver flags.
+            (self.module/"module.prop").write_text(
+                self.description().replace("USB snapshot: Normal","USB snapshot: Block OUT"))
+            wait_for(lambda: "USB snapshot: Normal" in self.description())
             self.check_mode("normal",0,0)
         finally:
             service.terminate()
@@ -354,7 +363,8 @@ class PackageTest(Fixture):
             if not local.get("updateJson"): return "manual"
             return feed["versionCode"]>int(local["versionCode"])
         self.assertEqual(check({"versionCode":"101"},self.feed),"manual")
-        self.assertEqual(self.feed["versionCode"],103)
+        self.assertEqual(self.feed["versionCode"],104)
+        self.assertTrue(check(dict(props,versionCode="103"),self.feed))
         self.assertTrue(check(dict(props,versionCode="102"),self.feed))
         dist=SOURCE.parents[1]/"dist"
         for line in (dist/"SHA256SUMS").read_text().splitlines():
@@ -376,10 +386,149 @@ class PackageTest(Fixture):
             label={"normal":"Normal","block-in":"Block IN","block-out":"Block OUT","data-only":"Data Only"}[mode]
             self.assertIn("USB="+label,result.stdout)
             prop=(self.module/"module.prop").read_text()
-            self.assertIn("USB: "+label,prop)
+            self.assertIn("USB snapshot: "+label,prop)
             metadata=lambda data:[l for l in data.splitlines() if not l.startswith("description=")]
             self.assertEqual(metadata(prop),metadata((SOURCE.parent/"module.prop").read_text()))
             self.check_mode(mode,i,o)
+
+    def action(self, ok=True):
+        p = subprocess.run(["sh", self.module/"action.sh"], capture_output=True,
+                           text=True, env=self.env, timeout=15)
+        self.assertEqual(p.returncode == 0, ok, p.stdout+p.stderr)
+        return p
+
+    def test_action_unsupported_command(self):
+        # Android may list only reset commands or return success for a no-op.
+        for rc in (0, 127):
+            with self.subTest(rc=rc):
+                self.native.write_text(f"#!/bin/sh\necho 'dumpsys usb reset'\nexit {rc}\n")
+                self.action()
+                self.action()
+                self.check_mode("block-out", 0, 1)
+                self.assertEqual(self.state()["SINK_CURRENT_UA"], "0")
+                source = self.driver/"usb_limit_source_enable"
+                stamp = source.stat().st_mtime_ns
+                p = self.action()
+                self.assertIn("Before: Block OUT", p.stdout)
+                self.assertIn(f"Android exit {rc}", p.stdout)
+                self.assertIn("After: Data Only", p.stdout)
+                self.assertEqual(stamp, source.stat().st_mtime_ns)
+                self.check_mode("data-only", 1, 1)
+                self.assertEqual(self.state()["SAVED_MODE"], "data-only")
+                self.action()
+                self.check_mode("normal", 0, 0)
+
+    def test_delayed_android_readback(self):
+        self.run_command("set", "block-out")
+        self.native.write_text(f"""#!/bin/sh
+cd '{self.driver}' || exit 1
+(sleep 0.25; echo 0 > usb_limit_sink_current; echo 1 > usb_limit_sink_enable) >/dev/null 2>&1 &
+""")
+        p = self.action()
+        self.assertIn("confirmed by driver", p.stdout)
+        self.assertNotIn("Trying missing", p.stdout)
+        self.check_mode("data-only", 1, 1)
+
+    def test_lost_source_during_wait(self):
+        self.run_command("set", "block-out")
+        self.native.write_text(f"""#!/bin/sh
+echo 0 > '{self.driver}/usb_limit_source_enable'
+""")
+        p = self.action(ok=False)
+        self.assertIn("cleared during Data Only", p.stderr)
+        self.assertNotIn("Trying missing", p.stdout)
+        self.check_mode("normal", 0, 0)
+
+    def test_fallback_write_failure_keeps_existing_limit(self):
+        self.run_command("set", "block-out")
+        self.native.write_text("#!/bin/sh\nexit 1\n")
+        self.script.write_text(self.source.replace("write_node() {",
+            'write_node() {\n    [ "$1:$2" != usb_limit_sink_enable:1 ] || return 1'))
+        p = self.action(ok=False)
+        self.assertIn("Cannot enable sink", p.stderr)
+        self.assertIn("After: Block OUT", p.stdout)
+        self.assertEqual(self.state()["SAVED_MODE"], "block-out")
+        self.check_mode("block-out", 0, 1)
+        self.partner.rmdir()
+        self.run_command("reconcile")
+        self.check_mode("normal", 0, 0)
+
+    def test_fallback_partial_write_cleanup(self):
+        self.native.write_text("#!/bin/sh\nexit 127\n")
+        self.script.write_text(self.source.replace("write_node() {",
+            'write_node() {\n    [ "$1:$2" != usb_limit_source_enable:1 ] || return 1'))
+        p = self.run_command("set", "data-only", ok=False)
+        self.assertIn("Cannot enable source", p.stderr)
+        self.check_mode("normal", 0, 0)
+        self.assertFalse((self.state_dir/"session").exists())
+
+    def test_external_current_during_native_request(self):
+        self.run_command("set", "block-out")
+        self.native.write_text(f"""#!/bin/sh
+cd '{self.driver}' || exit 1
+echo 250000 > usb_limit_sink_current
+echo 1 > usb_limit_sink_enable
+""")
+        p = self.action(ok=False)
+        self.assertIn("External current limit changed", p.stderr)
+        self.assertNotIn("Trying missing", p.stdout)
+        self.check_mode("custom", 1, 1)
+        self.assertEqual(self.state()["SINK_CURRENT_UA"], "250000")
+        self.assertEqual(self.state()["SAVED_MODE"], "normal")
+
+    def test_fallback_power_and_role_guards(self):
+        self.native.write_text("#!/bin/sh\nexit 127\n")
+        port = self.typec/"port0"
+        values = {"power_role":"source", "data_role":"device", "functions":"rndis"}
+        for name, value in values.items():
+            (port/name).write_text(value)
+        self.run_command("set", "block-out")
+        self.action()
+        self.check_mode("data-only", 1, 1)
+        self.battery.write_text("15\n")
+        self.run_command("reconcile")
+        self.check_mode("normal", 0, 0)
+        for name, value in values.items():
+            self.assertEqual((port/name).read_text(), value)
+
+    def test_fallback_cancelled_on_detach_or_low_battery(self):
+        for command in (f"rmdir '{self.partner}'", f"echo 10 > '{self.battery}'"):
+            with self.subTest(command=command):
+                self.partner.mkdir(exist_ok=True)
+                self.run_command("set", "block-out")
+                self.native.write_text(f"#!/bin/sh\n{command}\nexit 1\n")
+                p = self.action(ok=False)
+                self.assertNotIn("Trying missing", p.stdout)
+                self.assertEqual(self.state()["SINK_ENABLE"], "0")
+                if not self.partner.exists():
+                    self.check_mode("normal", 0, 0)
+
+    def test_card_write_failure_preserves_status_and_metadata(self):
+        prop = self.module/"module.prop"
+        self.run_command("reconcile")
+        cached = prop.read_bytes()
+        self.script.write_text(self.source.replace('mv -f "$tmp" "$prop"', "false"))
+        p = self.action()
+        self.assertIn("Card update failed", p.stderr)
+        self.assertIn("After: Block IN", p.stdout)
+        self.assertEqual(prop.read_bytes(), cached)
+        self.check_mode("block-in", 1, 0)
+        self.script.write_text(self.source)
+        self.run_command("reconcile")
+        self.assertIn("USB snapshot: Block IN", prop.read_text())
+        self.assertNotEqual(cached, prop.read_bytes())
+
+    def test_card_snapshot_and_read_only_diagnostic(self):
+        self.run_command("reconcile")
+        prop = self.module/"module.prop"
+        cached = prop.read_text()
+        self.action()
+        self.action()
+        self.assertIn("USB snapshot: Normal", cached)
+        self.assertIn("USB snapshot: Block OUT", prop.read_text())
+        before = prop.stat().st_mtime_ns
+        self.check_mode("block-out", 0, 1)
+        self.assertEqual(prop.stat().st_mtime_ns, before)
 
     def test_install(self):
         old=self.root/"old"

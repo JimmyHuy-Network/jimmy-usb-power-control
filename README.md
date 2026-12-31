@@ -1,13 +1,19 @@
 # Jimmy USB Power Control
 
 Module Magisk cho Pixel 7 Pro (cheetah), Android 17 và driver MAX77759.
-Bản 1.0.3 đang thử nghiệm bằng mô phỏng. Chưa thử trên điện thoại.
+Bản 1.0.4 đang thử nghiệm bằng mô phỏng. Chưa xác minh bản này trên điện thoại.
 
 ## Dùng và xem trạng thái
 
-Sau khi khởi động lại, cắm cáp rồi mở **Magisk → Modules**. Đọc dòng
-**USB** của module. Nếu Magisk đang lưu giao diện cũ, mở lại trang Modules.
-**Action** chuyển sang chế độ kế tiếp và in kết quả đọc từ driver.
+Sau khi khởi động lại, cắm cáp rồi mở **Magisk → Modules**. **Action** chuyển
+sang chế độ kế tiếp. Xem **Before**, **Requested** và **After** ngay trong
+cửa sổ Action để đối chiếu yêu cầu với kết quả thực tế đọc từ driver.
+
+Dòng **USB snapshot** là trạng thái lúc Magisk nạp thẻ. Nếu thẻ còn hiện
+trạng thái cũ, mở lại mục Modules hoặc đóng rồi mở lại ứng dụng. Muốn xem
+ngay mà không đổi chế độ, dùng lệnh chỉ đọc bên dưới.
+[Magisk LocalModule](https://github.com/topjohnwu/Magisk/blob/ae07276d00527804f5eef4d5532e1778a1dd84dc/app/core/src/main/java/com/topjohnwu/magisk/core/model/module/LocalModule.kt#L88-L91)
+đọc module.prop khi tạo đối tượng cho danh sách.
 
 | Chế độ | Giới hạn nhận điện | Giới hạn cấp điện |
 | --- | --- | --- |
@@ -18,11 +24,12 @@ Sau khi khởi động lại, cắm cáp rồi mở **Magisk → Modules**. Đ�
 
 Thứ tự chuyển theo bảng rồi trở lại Normal. **Unknown** nghĩa là chưa đọc được
 driver. **Android changed** cho biết đang có giới hạn dòng tùy chỉnh. Nếu có
-giới hạn bên ngoài, Action có thể từ chối thay đổi. Muốn xem mà không chuyển
-chế độ, chạy lệnh sau trong shell root.
+giới hạn bên ngoài, Action có thể từ chối thay đổi. Để đối chiếu driver và mô tả
+đã lưu, chạy hai lệnh sau trong shell root.
 
 ```sh
 sh /data/adb/modules/jimmy_usb_power_control/control.sh status
+grep "^description=" /data/adb/modules/jimmy_usb_power_control/module.prop
 ```
 
 `MODE` là trạng thái driver. `SAVED_MODE` cho biết giới hạn của phiên hiện tại
@@ -59,17 +66,21 @@ với ZIP từ 1.0.2 trở lên rồi khởi động lại. Không cần cài AP
 Từ 1.0.2, kết nối mạng và mở **Magisk → Modules**. Magisk đọc
 [update.json](https://github.com/JimmyHuy-Network/jimmy-usb-power-control/releases/latest/download/update.json)
 từ `updateJson` trong module.prop. Khi `versionCode` công khai lớn hơn số đang cài
-(ví dụ 103 > 102), chọn **Update**, xem thay đổi, cài đặt và khởi động lại.
+(ví dụ 104 > 103), chọn **Update**, xem thay đổi, cài đặt và khởi động lại.
 Nếu chưa thấy Update, mở lại Magisk và kiểm tra JSON. Bản nháp PR chưa xuất
-hiện trên kênh này. Bản thử 103 sẽ chỉ thấy bản mới có mã lớn hơn 103.
+hiện trên kênh này. Bản thử 104 sẽ chỉ thấy bản mới có mã lớn hơn 104.
 Bộ theo dõi USB hoạt động ngoại tuyến. [Đặc tả Magisk](https://topjohnwu.github.io/Magisk/guides.html)
 
 ## Cơ chế và giới hạn
 
 - [UsbService Android 17](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android17-release/services/usb/java/com/android/server/usb/UsbService.java)
   cung cấp lệnh chẩn đoán `dumpsys usb limit-power-transfer port0 true|false`.
-  Module dùng lệnh này cho cả hai chiều rồi kiểm tra cờ vì kết quả dịch vụ
-  được ghi vào log. Nếu bật Data Only thất bại, module báo lỗi và dọn giới hạn.
+  Khi chọn Data Only, module kiểm tra cờ trong khoảng một giây sau lệnh.
+  Nếu vẫn ở chế độ ban đầu, module thử đặt các cờ còn thiếu một lần rồi đọc
+  lại. Khi thấy một cờ bị gỡ, thay đổi dòng ngoài dự kiến, áp dụng dở dang,
+  mất kết nối hoặc pin thấp, module dừng yêu cầu. Nếu Block OUT vẫn nguyên
+  khi không thể thêm giới hạn nhận điện, module giữ Block OUT. Muốn trở về
+  Normal khi gặp lỗi này, rút cáp rồi kiểm tra lại bằng status.
 - [HAL GS201 nhánh main](https://android.googlesource.com/device/google/gs201/+/refs/heads/main/usb/usb/Usb.cpp)
   đặt hai cờ chung nhưng báo trạng thái qua cờ nhận điện.
   [UsbPortManager](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android17-release/services/usb/java/com/android/server/usb/UsbPortManager.java)
@@ -94,5 +105,6 @@ kiểm tra vai trò USB, công tắc sạc, dòng hai chiều, trạng thái sau
 khởi động lại và gỡ module. Dừng thử và khởi động lại nếu gỡ giới hạn thất bại.
 
 Khi phát hành, tăng version và versionCode, cập nhật customize.sh và changelog.md.
-Sau khi duyệt và hợp nhất, đẩy tag v<version> của commit đã duyệt để chạy workflow
-Release. Kiểm tra bốn asset và tải ẩn danh cả JSON, ZIP, changelog bằng HTTPS.
+Sau khi hợp nhất vào main, workflow Release tạo bản phát hành nếu tag chưa tồn tại
+và versionCode cao hơn bản hiện hành. Kiểm tra bốn asset và tải ẩn danh cả
+JSON, ZIP, changelog bằng HTTPS.
