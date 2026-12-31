@@ -1,60 +1,116 @@
 package io.jimmy.usbpower;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inspector.WindowInspector;
+import android.widget.TextView;
 
-import androidx.test.core.app.ActivityScenario;
-import androidx.test.espresso.NoMatchingViewException;
-import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
+public final class StartupTest extends Instrumentation {
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        start();
+    }
 
-import org.junit.Test;
-import org.junit.runner.RunWith;
-
-import static androidx.test.espresso.Espresso.onView;
-import static androidx.test.espresso.action.ViewActions.click;
-import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
-import static androidx.test.espresso.assertion.ViewAssertions.matches;
-import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
-import static androidx.test.espresso.matcher.ViewMatchers.withText;
-import static org.hamcrest.Matchers.startsWith;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-
-@RunWith(AndroidJUnit4.class)
-public final class StartupTest {
-    @Test public void launcherShowsUsbStateWithoutRootAndSettingsConfirmationCanBeCancelled() {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        Intent launcher = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        assertNotNull("The installed APK must expose a launcher activity", launcher);
-        assertNotNull(launcher.getComponent());
-        assertEquals(MainActivity.class.getName(), launcher.getComponent().getClassName());
-
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(launcher)) {
-            onView(withText("USB Power Control")).check(matches(isDisplayed()));
-            onView(withText("Vai trò nguồn  Unknown\nVai trò dữ liệu  Unknown")).check(matches(isDisplayed()));
-            awaitNoRoot();
-            onView(withText("Mở cài đặt USB")).perform(click());
-            onView(withText(startsWith("Mở Thiết bị đã kết nối"))).check(matches(isDisplayed()));
-            onView(withText("Hủy")).perform(click());
-            onView(withText(startsWith("Mở Thiết bị đã kết nối"))).check(doesNotExist());
-            onView(withText("USB Power Control")).check(matches(isDisplayed()));
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        Activity activity = null;
+        int code = Activity.RESULT_CANCELED;
+        try {
+            Context context = getTargetContext();
+            Intent launcher = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            require(launcher != null && launcher.getComponent() != null
+                            && MainActivity.class.getName().equals(launcher.getComponent().getClassName()),
+                    "The installed APK must expose MainActivity through its launcher");
+            activity = startActivitySync(launcher);
+            View decor = activity.getWindow().getDecorView();
+            awaitAndAct(() -> {
+                require(decor.isAttachedToWindow() && decor.isShown() && decor.getWidth() > 0,
+                        "The launcher window must be attached and laid out");
+                require(find(decor, "USB Power Control") != null, "Missing app title");
+                require(find(decor, "Vai trò nguồn  Unknown\nVai trò dữ liệu  Unknown") != null,
+                        "Missing unknown roles without root");
+                require(findPrefix(decor, "Không có quyền root") != null, "Missing root-denied status");
+                View settings = find(decor, "Mở cài đặt USB");
+                require(settings != null && settings.isEnabled() && settings.performClick(),
+                        "USB settings fallback was not available");
+            });
+            awaitAndAct(() -> {
+                require(findWindowPrefix("Mở Thiết bị đã kết nối") != null, "Missing USB role warning");
+                View cancel = findWindowPrefix("Hủy");
+                require(cancel != null && cancel.performClick(), "Could not cancel role confirmation");
+            });
+            awaitAndAct(() -> {
+                require(findWindowPrefix("Mở Thiết bị đã kết nối") == null, "Role dialog remained open");
+                require(decor.isAttachedToWindow() && find(decor, "USB Power Control") != null,
+                        "App left the screen after the role dialog was cancelled");
+            });
+            result.putString("stream", "\nOK (1 test)\n");
+            code = Activity.RESULT_OK;
+        } catch (Throwable failure) {
+            result.putString("stream", "\n" + android.util.Log.getStackTraceString(failure));
+        } finally {
+            if (activity != null) runOnMainSync(activity::finish);
+            finish(code, result);
         }
     }
 
-    private static void awaitNoRoot() {
-        long deadline = SystemClock.uptimeMillis() + 5000;
-        Throwable pending = null;
+    private void awaitAndAct(Runnable check) {
+        long deadline = SystemClock.uptimeMillis() + 8000;
+        AssertionError[] failure = new AssertionError[1];
         do {
-            try {
-                onView(withText(startsWith("Không có quyền root"))).check(matches(isDisplayed()));
-                return;
-            } catch (AssertionError | NoMatchingViewException failure) {
-                pending = failure;
-                SystemClock.sleep(200);
-            }
+            runOnMainSync(() -> {
+                try {
+                    check.run();
+                    failure[0] = null;
+                } catch (AssertionError pending) {
+                    failure[0] = pending;
+                }
+            });
+            if (failure[0] == null) return;
+            SystemClock.sleep(150);
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError("Startup did not display the root-denied state", pending);
+        throw failure[0];
+    }
+
+    private static View findWindowPrefix(String prefix) {
+        for (View window : WindowInspector.getGlobalWindowViews()) {
+            if (!window.isAttachedToWindow() || !window.isShown()) continue;
+            View match = findPrefix(window, prefix);
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    private static View find(View view, String text) {
+        return locate(view, text, false);
+    }
+
+    private static View findPrefix(View view, String text) {
+        return locate(view, text, true);
+    }
+
+    private static View locate(View view, String text, boolean prefix) {
+        if (view instanceof TextView && view.isShown()) {
+            String label = ((TextView) view).getText().toString();
+            if (prefix ? label.startsWith(text) : label.equals(text)) return view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = locate(group.getChildAt(i), text, prefix);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static void require(boolean value, String reason) {
+        if (!value) throw new AssertionError(reason);
     }
 }
