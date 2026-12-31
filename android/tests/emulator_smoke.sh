@@ -6,7 +6,7 @@ apk=Jimmy-USB-Power-Control-debug.apk
 (cd apk && sha256sum -c SHA256SUMS)
 adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx -- "$1"
 adb install "apk/$apk"
-component=$(adb shell cmd package query-activities --brief -a android.intent.action.MAIN \
+component=$(adb shell cmd package query-activities --components -a android.intent.action.MAIN \
     -c android.intent.category.LAUNCHER -p "$package" | tr -d '\r' | sed -n '/io\.jimmy\.usbpower\//p' | tail -n 1)
 [[ "$component" == "$package/.MainActivity" || "$component" == "$package/$package.MainActivity" ]]
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component"
