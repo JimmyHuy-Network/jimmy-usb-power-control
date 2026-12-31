@@ -1,7 +1,6 @@
 name: Release
 on:
   push:
-    tags: ['v*']
     branches: [main]
 concurrency:
   group: publish-release
@@ -10,24 +9,41 @@ permissions:
   contents: write
 jobs:
   publish:
+    if: github.repository == 'JimmyHuy-Network/jimmy-usb-power-control' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select release
+      - name: Select a new Magisk version
         id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v$(sed -n 's/^version=//p' module/module.prop)"
-          if [ "$GITHUB_REF_TYPE" = branch ]; then
-            [ "$tag" = v1.0.2 ] || exit 0
-            existing=$(git ls-remote --tags origin "refs/tags/$tag")
-            [ -z "$existing" ] || exit 0
-          else
-            [ "$tag" = "$GITHUB_REF_NAME" ]
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' module/module.prop)
+          code=$(sed -n 's/^versionCode=//p' module/module.prop)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]] && (( code <= 2147483647 )) || exit 1
+          tag="v$version"
+          existing=$(git ls-remote --tags origin "refs/tags/$tag")
+          if [[ -n "$existing" ]]; then
+            echo "Skipping existing tag $tag"
+            exit 0
+          fi
+
+          # Treat missing or invalid release metadata as an error.
+          latest=$(gh release download --pattern update.json --output - |
+            jq -er '.versionCode | select(type == "number" and . == floor and . > 0 and . <= 2147483647)')
+          [[ "$latest" =~ ^[1-9][0-9]{0,9}$ ]]
+          if (( code <= latest )); then
+            echo "Skipping versionCode $code (latest $latest)"
+            exit 0
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - if: steps.release.outputs.tag != ''
+      - name: Build and verify the module
+        if: steps.release.outputs.tag != ''
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
@@ -35,13 +51,17 @@ jobs:
           python3 -m unittest discover -s tests -v
           cd dist
           sha256sum -c SHA256SUMS
-      - if: steps.release.outputs.tag != ''
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --notes-file changelog.md
-          else
-            gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --notes-file changelog.md
-          fi
+      - name: Publish the verified main commit
+        if: steps.release.outputs.tag != ''
+        shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs=$(git ls-remote origin refs/heads/main "refs/tags/$RELEASE_TAG")
+          if [[ "$refs" != "$GITHUB_SHA"$'\t'refs/heads/main ]]; then
+            echo "Skipping release because main moved or the tag already exists"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --latest --notes-file changelog.md
