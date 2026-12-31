@@ -1,0 +1,88 @@
+name: Android companion
+
+on:
+  push:
+    branches: ['feat/android-controller']
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-companion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check Magisk module CLI contract
+        run: python3 android/tests/test_module_contract.py
+      - name: Run Android unit tests and build debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK and record SHA-256
+        id: verify
+        shell: bash
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p apk
+          apk=apk/Jimmy-USB-Power-Control-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
+          grep -F 'CN=Android Debug' apk-signature.txt
+          "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='101' versionName='1.0.1'" apk-badging.txt
+          grep -Fx "sdkVersion:'26'" apk-badging.txt
+          grep -Fx "targetSdkVersion:'35'" apk-badging.txt
+          grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > apk-manifest.xml
+          python3 - <<'PY'
+          from xml.etree import ElementTree
+
+          ns = "{http://schemas.android.com/apk/res/android}"
+          manifest = ElementTree.parse("apk-manifest.xml").getroot()
+          assert not any(element.tag.startswith("uses-permission") for element in manifest)
+          app = manifest.find("application")
+          assert app.get(ns + "debuggable") == "true"
+          assert app.get(ns + "allowBackup") == "false"
+          activity, = app.findall("activity")
+          assert activity.get(ns + "name") in (".MainActivity", "io.jimmy.usbpower.MainActivity")
+          assert activity.get(ns + "exported") == "true"
+          service, = app.findall("service")
+          assert service.get(ns + "name") in (".PowerTile", "io.jimmy.usbpower.PowerTile")
+          assert service.get(ns + "exported") == "true"
+          assert service.get(ns + "permission") == "android.permission.BIND_QUICK_SETTINGS_TILE"
+          action, = service.findall("intent-filter/action")
+          assert action.get(ns + "name") == "android.service.quicksettings.action.QS_TILE"
+          PY
+          (
+            cd apk
+            sha256sum Jimmy-USB-Power-Control-debug.apk | tee SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          read -r sha _ < apk/SHA256SUMS
+          printf 'sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          printf 'Debug APK SHA-256: %s\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jimmy-USB-Power-Control-debug-${{ steps.verify.outputs.sha256 }}
+          path: apk/
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error

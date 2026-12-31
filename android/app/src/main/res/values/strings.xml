@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">USB Power Control</string>
+    <string name="tile_name">USB Power</string>
+    <string name="driver_values">IN limit %1$s · %2$s µA\nOUT limit %3$s</string>
+</resources>
