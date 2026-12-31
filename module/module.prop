@@ -1,0 +1,7 @@
+id=jimmy_usb_power_control
+name=Jimmy USB Power Control
+version=1.0.2
+versionCode=102
+author=Jimmy Huy & ChatGPT
+description=Pixel 7 Pro USB-PD direction limits via MAX77759. Action cycles modes; boot restore is opt-in.
+updateJson=https://github.com/JimmyHuy-Network/jimmy-usb-power-control/releases/latest/download/update.json

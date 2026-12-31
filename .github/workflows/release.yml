@@ -1,0 +1,47 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select release
+        id: release
+        run: |
+          tag="v$(sed -n 's/^version=//p' module/module.prop)"
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
+            [ "$tag" = v1.0.2 ] || exit 0
+            existing=$(git ls-remote --tags origin "refs/tags/$tag")
+            [ -z "$existing" ] || exit 0
+          else
+            [ "$tag" = "$GITHUB_REF_NAME" ]
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          GITHUB_REF_NAME="$RELEASE_TAG" python3 build.py
+          python3 -m unittest discover -s tests -v
+          cd dist
+          sha256sum -c SHA256SUMS
+      - if: steps.release.outputs.tag != ''
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --notes-file changelog.md
+          else
+            gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --notes-file changelog.md
+          fi
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
