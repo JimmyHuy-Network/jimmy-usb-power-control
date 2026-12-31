@@ -50,8 +50,6 @@ jobs:
           grep -F 'CN=Android Debug' apk-signature.txt
           "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
           grep -F "package: name='io.jimmy.usbpower' versionCode='101' versionName='1.0.1'" apk-badging.txt
-          grep -Fx "sdkVersion:'26'" apk-badging.txt
-          grep -Fx "targetSdkVersion:'35'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
           apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'
@@ -59,6 +57,9 @@ jobs:
 
           ns = "{http://schemas.android.com/apk/res/android}"
           manifest = ElementTree.parse("apk-manifest.xml").getroot()
+          sdk = manifest.find("uses-sdk")
+          assert sdk.get(ns + "minSdkVersion") == "26"
+          assert sdk.get(ns + "targetSdkVersion") == "35"
           assert not any(element.tag.startswith("uses-permission") for element in manifest)
           app = manifest.find("application")
           assert app.get(ns + "debuggable") == "true"
