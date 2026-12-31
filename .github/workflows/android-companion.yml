@@ -49,7 +49,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
           grep -F 'CN=Android Debug' apk-signature.txt
           "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
-          grep -F "package: name='io.jimmy.usbpower' versionCode='104' versionName='1.0.4'" apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='105' versionName='1.0.5'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
           apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'
@@ -60,7 +60,15 @@ jobs:
           sdk = manifest.find("uses-sdk")
           assert sdk.get(ns + "minSdkVersion") == "26"
           assert sdk.get(ns + "targetSdkVersion") == "35"
-          assert not any(element.tag.startswith("uses-permission") for element in manifest)
+          permissions = {element.get(ns + "name") for element in manifest if element.tag.startswith("uses-permission")}
+          expected = {"android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"}
+          assert expected <= permissions <= expected | {"io.jimmy.usbpower.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+          providers = manifest.findall("application/provider")
+          provider, = (p for p in providers if p.get(ns + "name") == "androidx.core.content.FileProvider")
+          assert all(p.get(ns + "exported") == "false" for p in providers)
+          assert provider.get(ns + "authorities") == "io.jimmy.usbpower.updates"
+          assert provider.get(ns + "exported") == "false"
+          assert provider.get(ns + "grantUriPermissions") == "true"
           app = manifest.find("application")
           assert app.get(ns + "debuggable") == "true"
           assert app.get(ns + "allowBackup") == "false"

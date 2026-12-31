@@ -121,6 +121,9 @@ public final class MainActivity extends Activity {
         Button tile = button("Thêm nút Cài đặt nhanh", 48);
         tile.setOnClickListener(view -> requestTile());
         content.addView(tile, row(8));
+        Button update = button("Kiểm tra cập nhật APK", 48);
+        new UpdateFlow(this, update);
+        content.addView(update, row(8));
         setControls();
         setContentView(scroll);
         configureWindow(dark);

@@ -9,8 +9,8 @@ android {
         applicationId 'io.jimmy.usbpower'
         minSdk 26
         targetSdk 35
-        versionCode 104
-        versionName '1.0.4'
+        versionCode 105
+        versionName '1.0.5'
         testInstrumentationRunner 'io.jimmy.usbpower.StartupTest'
     }
 
@@ -21,5 +21,7 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.core:core:1.13.1'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }

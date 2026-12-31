@@ -1,0 +1,89 @@
+name: Prepare signed Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    environment: android-apk-signing
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Build unsigned release APK
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Sign and verify the release APK
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.ANDROID_APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.ANDROID_APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.ANDROID_APK_KEY_PASSWORD }}
+          APK_SIGNER_SHA256: ${{ vars.ANDROID_APK_SIGNER_SHA256 }}
+        shell: bash
+        run: |
+          if [[ -z "$APK_KEYSTORE_BASE64" || -z "$APK_KEYSTORE_PASSWORD" || -z "$APK_KEY_ALIAS" || -z "$APK_KEY_PASSWORD" || ! "$APK_SIGNER_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Configure the signing secrets and the expected signer SHA-256 in the android-apk-signing environment."
+            exit 1
+          fi
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$keys/release.keystore"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          mkdir -p signed-apk
+          apk=signed-apk/Jimmy-USB-Power-Control.apk
+          "$tools/zipalign" -f -P 16 4 "$unsigned" "$keys/aligned.apk"
+          "$tools/apksigner" sign --ks "$keys/release.keystore" --ks-key-alias "$APK_KEY_ALIAS" \
+            --ks-pass env:APK_KEYSTORE_PASSWORD --key-pass env:APK_KEY_PASSWORD \
+            --out "$apk" "$keys/aligned.apk"
+          "$tools/apksigner" verify --print-certs "$apk" > "$keys/certs.txt"
+          signer=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' "$keys/certs.txt")
+          [[ "$signer" == "${APK_SIGNER_SHA256,,}" ]]
+          [[ $(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' "$keys/certs.txt") == 1 ]]
+          "$tools/aapt2" dump badging "$apk" > "$keys/badging.txt"
+          python3 - "$keys/badging.txt" "$apk" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          badging = Path(sys.argv[1]).read_text()
+          apk = Path(sys.argv[2])
+          match = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
+          assert match is not None, badging
+          name, code, version = match.groups()
+          assert name == "io.jimmy.usbpower" and int(code) > 0
+          assert re.fullmatch(r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}", version)
+          assert "application-debuggable" not in badging
+          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          metadata = dict(packageName=name, versionCode=int(code), versionName=version, sha256=digest)
+          apk.with_name("apk-update.json").write_text(json.dumps(metadata, indent=2) + "\n")
+          apk.with_name("SHA256SUMS").write_text(f"{digest}  {apk.name}\n")
+          PY
+          (cd signed-apk && sha256sum -c SHA256SUMS)
+      - name: Upload signed APK for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-signed
+          path: signed-apk/
+          if-no-files-found: error
+          retention-days: 7
