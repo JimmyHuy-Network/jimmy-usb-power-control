@@ -1,5 +1,5 @@
 #!/system/bin/sh
-ui_print "- Jimmy USB Power Control 1.0.3"
+ui_print "- Jimmy USB Power Control 1.0.4"
 [ "$BOOTMODE" = true ] || abort "! Install via Magisk app on the booted phone."
 command -v flock >/dev/null || abort "! File locking (flock) required."
 dev=$(getprop ro.product.device)

@@ -51,16 +51,25 @@ report() {
     printf 'USB=%s\nMODE=%s\nSINK_ENABLE=%s\nSINK_CURRENT_UA=%s\nSOURCE_ENABLE=%s\nSAVED_MODE=%s\n' \
         "$LABEL" "$MODE" "$SI" "$SC" "$SO" "$SAVED"
 }
-publish() {
+# Magisk reads the card into memory when it builds its module list.
+# Compare the actual file, even if a failed publish left MODE unchanged.
+card_current() {
     label
     prop="$MODDIR/module.prop"
-    line="description=USB: $LABEL | Action cycles modes. Disconnect clears module limits."
-    grep -Fqx "$line" "$prop" && return 0
+    line="description=USB snapshot: $LABEL | Action shows before and after. Reopen Magisk to refresh."
+    while IFS= read -r entry; do
+        case "$entry" in description=*) [ "$entry" = "$line" ]; return $?;; esac
+    done < "$prop"
+    return 1
+}
+publish() {
+    card_current && return 0
     tmp="$MODDIR/.module.prop.$$"
     sed "s/^description=.*/$line/" "$prop" > "$tmp" &&
-        grep -Fqx "$line" "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$prop" && return 0
+        grep -Fqx "$line" "$tmp" && chmod 0644 "$tmp" &&
+        mv -f "$tmp" "$prop" && card_current && return 0
     rm -f "$tmp"
-    err "Cannot update Magisk description"
+    err "Card update failed. Use the USB readback below or run control.sh status."
 }
 # The journal records flags that may need clearing, never desired boot state.
 # 'pending' survives an interrupted command or a partially successful reset.
@@ -169,6 +178,74 @@ ready() {
         read -r boot pid 2>/dev/null < "$STATE/monitor" &&
         [ "$boot" = "$BOOT_ID" ] && kill -0 "$pid" 2>/dev/null
 }
+# Safety checks are repeated across the wait and before each direct write.
+# Never resume a prior cable's request or retry a flag we saw Android clear.
+check_request() {
+    ready || { err "USB session changed during Data Only"; return 1; }
+    battery_safe || { err "Battery low or unavailable during Data Only"; return 1; }
+    read_driver || { err "Cannot verify Data Only driver flags"; return 1; }
+    if [ "$MODE" = custom ] || { [ "$SC" != 0 ] && [ "$SC" != "$initial_current" ]; }; then
+        err "External current limit changed during Data Only"
+        return 1
+    fi
+    if [ "$SI" -lt "$seen_sink" ] || [ "$SO" -lt "$seen_source" ]; then
+        err "USB limit cleared during Data Only. Stopping this request."
+        return 1
+    fi
+    seen_sink=$SI
+    seen_source=$SO
+}
+enable_missing_flags() {
+    # Only reached after an unchanged, bounded native request. Never loop
+    # over writes. MAX77759 samples the current on the sink enable edge.
+    check_request || return 1
+    [ "$MODE" = "$before" ] || { err "Limits changed before fallback"; return 1; }
+    if [ "$SI" = 0 ]; then
+        if [ "$SC" != 0 ]; then
+            write_node usb_limit_sink_current 0 || { err "Cannot set sink current"; return 1; }
+            check_request || return 1
+            [ "$MODE" = "$before" ] && [ "$SC" = 0 ] ||
+                { err "Sink current readback changed"; return 1; }
+        fi
+        write_node usb_limit_sink_enable 1 || { err "Cannot enable sink limit"; return 1; }
+        check_request || return 1
+        [ "$SI" = 1 ] || { err "Sink limit readback failed"; return 1; }
+    fi
+    if [ "$SO" = 0 ]; then
+        write_node usb_limit_source_enable 1 || { err "Cannot enable source limit"; return 1; }
+    fi
+    check_request && [ "$MODE" = data-only ] ||
+        { err "Directional Data Only readback failed"; return 1; }
+    sleep 0.1
+    check_request || return 1
+    echo "Data Only confirmed by driver (directional fallback)"
+}
+enable_data_only() {
+    initial_current=$SC
+    seen_sink=$SI
+    seen_source=$SO
+    native_rc=0
+    native_limit true || native_rc=$?
+    samples=0
+    while :; do
+        check_request || return 1
+        if [ "$MODE" = data-only ]; then
+            sleep 0.1
+            check_request || return 1
+            echo "Data Only confirmed by driver (Android exit $native_rc)"
+            return 0
+        fi
+        [ "$samples" -lt 10 ] || break
+        sleep 0.1
+        samples=$((samples+1))
+    done
+    if [ "$MODE" != "$before" ]; then
+        err "Partial Android limit (exit $native_rc, mode $MODE). Aborting."
+        return 1
+    fi
+    echo "Android exit $native_rc, mode still $MODE. Trying missing limits once."
+    enable_missing_flags
+}
 apply_limit() {
     # A writer outside our lock may have raced the journal update. No
     # enable has been attempted yet, so never claim that writer's flags.
@@ -177,7 +254,7 @@ apply_limit() {
         return 1
     fi
     case "$requested" in
-        data-only) native_limit true || return 1;;
+        data-only) enable_data_only || return 1;;
         block-in)
             if [ "$SC" != 0 ]; then
                 write_node usb_limit_sink_current 0 || return 1
@@ -222,6 +299,12 @@ set_mode() {
         reconcile && read_driver && [ "$MODE" = "$requested" ]
         return $?
     fi
+    # If nothing changed, keep the confirmed previous directional limit.
+    # Otherwise pending cleanup handles partial writes without re-enabling.
+    if [ "$requested" = data-only ] && [ "$prior" != 0 ] &&
+       ready && read_driver && [ "$MODE" = "$before" ]; then
+        save "$prior" active || echo "Cannot keep previous session" >&2
+    fi
     reconcile || :
     err "Mode change failed. Check actual USB status."
 }
@@ -236,7 +319,7 @@ take_lock() {
     done
 }
 needs_check() {
-    [ "$MODE" = "$previous" ] || return 0
+    [ "$MODE" = "$previous" ] && card_current || return 0
     [ -f "$STATE/session" ] || return 1
     session || return 0
     [ "$PHASE" = active ] && [ "$OWN" != 0 ] && [ "$MODE" = "$SAVED" ] || return 0
@@ -294,6 +377,8 @@ if [ "$rc" = 0 ]; then
                 err "Cannot read driver"
                 rc=1
             elif [ "$cmd" = cycle ]; then
+                label
+                echo "Before: $LABEL"
                 cycle_start=$MODE
                 case "$MODE" in
                     normal) next=block-in;;
@@ -301,6 +386,7 @@ if [ "$rc" = 0 ]; then
                     block-out) next=data-only;;
                     *) next=normal;;
                 esac
+                echo "Requested: $next"
                 set_mode "$next" || rc=1
             else
                 [ "$#" = 2 ] && set_mode "$2" || rc=1
@@ -310,6 +396,12 @@ if [ "$rc" = 0 ]; then
 fi
 session || rc=1
 read_driver || rc=1
-publish || rc=1
+if ! publish; then
+    [ "$cmd" != reconcile ] || rc=1
+fi
+if [ "$cmd" = cycle ]; then
+    label
+    echo "After: $LABEL"
+fi
 [ "$cmd" = reconcile ] || report
 exit "$rc"
