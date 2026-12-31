@@ -6,7 +6,10 @@ apk=Jimmy-USB-Power-Control-debug.apk
 (cd apk && sha256sum -c SHA256SUMS)
 adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx -- "$1"
 adb install "apk/$apk"
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package"
+component=$(adb shell cmd package query-activities --brief -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER -p "$package" | tr -d '\r' | sed -n '/io\.jimmy\.usbpower\//p' | tail -n 1)
+[[ "$component" == "$package/.MainActivity" || "$component" == "$package/$package.MainActivity" ]]
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$component"
 
 ui() {
   adb shell uiautomator dump /data/local/tmp/usb-power-window.xml >/dev/null
@@ -19,7 +22,11 @@ for attempt in {1..6}; do
   sleep 1
   window=$(ui)
 done
-[[ "$window" == *"USB Power Control"* && "$window" == *"Unknown"* && "$window" == *"Không có quyền root"* ]]
+if [[ "$window" != *"USB Power Control"* || "$window" != *"Unknown"* || "$window" != *"Không có quyền root"* ]]; then
+  printf '%s\n' "$window"
+  adb logcat -b crash -d
+  exit 1
+fi
 
 # On a non-Pixel emulator the app offers Android Settings. Cancel its confirmation.
 read -r x y < <(python3 - "$window" <<'PY'
