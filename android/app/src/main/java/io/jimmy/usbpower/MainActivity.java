@@ -50,8 +50,6 @@ public final class MainActivity extends Activity {
         muted = dark ? 0xffaec3c5 : 0xff496163;
         accent = dark ? 0xffa7ded2 : 0xff075a50;
         onAccent = dark ? 0xff082f29 : 0xffffffff;
-        configureWindow(dark);
-
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(background);
@@ -109,6 +107,7 @@ public final class MainActivity extends Activity {
         content.addView(tile, row(8));
         setControls();
         setContentView(scroll);
+        configureWindow(dark);
     }
 
     @Override public void onResume() {
@@ -195,11 +194,18 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            View decor = getWindow().getDecorView();
+            if (decor.isAttachedToWindow()) {
+                updateSystemBars(decor, dark);
+            } else {
+                decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View view) {
+                        view.removeOnAttachStateChangeListener(this);
+                        updateSystemBars(view, dark);
+                    }
+
+                    @Override public void onViewDetachedFromWindow(View view) {}
+                });
             }
         } else {
             int layout = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -207,6 +213,14 @@ public final class MainActivity extends Activity {
             int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             getWindow().getDecorView().setSystemUiVisibility(layout | (dark ? 0 : light));
         }
+    }
+
+    private void updateSystemBars(View decor, boolean dark) {
+        WindowInsetsController controller = decor.getWindowInsetsController();
+        if (controller == null) return;
+        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        controller.setSystemBarsAppearance(dark ? 0 : mask, mask);
     }
 
     private void padForBars(LinearLayout content, int left, int top, int right, int bottom) {
