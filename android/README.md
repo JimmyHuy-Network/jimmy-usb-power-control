@@ -2,7 +2,9 @@
 
 Ứng dụng đi kèm module Magisk Jimmy USB Power Control. Cài module và khởi động lại trước khi mở app. Magisk sẽ hỏi quyền Superuser khi ứng dụng đọc driver lần đầu.
 
-Màn hình chính hiển thị chế độ đọc được từ driver. Bấm Normal, Block IN, Block OUT hoặc Data Only để chọn trực tiếp. Ứng dụng đọc lại driver sau mỗi lần gửi lệnh. Khi không xác minh được, màn hình hiện **Unknown** và khóa các nút chế độ. Bấm **Đọc lại trạng thái** để kiểm tra lại. Tile **USB Power** hiển thị trạng thái khi mở Cài đặt nhanh và mở app khi bấm.
+Màn hình chính hiển thị chế độ đọc được từ driver. Bấm Normal, Block IN, Block OUT hoặc Data Only để chọn trực tiếp. Ứng dụng đọc lại driver sau mỗi lần gửi lệnh. Khi không xác minh được, màn hình hiện **Unknown** và khóa các nút chế độ. Bấm **Đọc lại trạng thái** để kiểm tra lại. Nút riêng đổi vai trò nguồn Source/Sink trên Pixel 7 Pro chạy Android 17 khi USBService báo có thể giữ nguyên vai trò dữ liệu. Ứng dụng hỏi xác nhận vì thao tác có thể gián đoạn USB tethering hoặc MTP. Nếu tổ hợp không hỗ trợ, app mở Cài đặt Android để bạn chọn trong Thiết bị đã kết nối → USB.
+
+Tile **USB Power** hiển thị trạng thái khi mở Cài đặt nhanh và mở app khi bấm.
 
 ## APK thử nghiệm
 

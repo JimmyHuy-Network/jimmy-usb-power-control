@@ -219,13 +219,25 @@ final class RootClient {
         return new Reply(Problem.NONE, output);
     }
 
+    static Result readStatus() {
+        return transact(ROOT, null);
+    }
+
+    static void background(Runnable task) {
+        WORK.execute(task);
+    }
+
     private static Reply execute(String command) {
+        return executeShell("[ -r " + CONTROL + " ] || exit " + MODULE_MISSING
+                + "; exec sh " + CONTROL + " " + command, 35);
+    }
+
+    static Reply executeShell(String command, int timeoutSeconds) {
         Process process;
         try {
             process = new ProcessBuilder("su", "-c",
                     "[ \"$(id -u)\" = 0 ] || exit 90; printf '%s\\n' " + ROOT_MARKER
-                    + "; [ -r " + CONTROL + " ] || exit " + MODULE_MISSING
-                    + "; exec sh " + CONTROL + " " + command)
+                    + "; " + command)
                     .redirectErrorStream(true).start();
         } catch (IOException | SecurityException e) {
             return new Reply(Problem.ROOT, "");
@@ -236,7 +248,7 @@ final class RootClient {
         reader.setDaemon(true);
         reader.start();
         try {
-            if (!process.waitFor(35, TimeUnit.SECONDS)) {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 return new Reply(Problem.TIMEOUT, "");
             }
             return classify(process.exitValue(), output.get(2, TimeUnit.SECONDS));

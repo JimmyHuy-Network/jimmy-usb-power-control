@@ -1,0 +1,174 @@
+package io.jimmy.usbpower;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class UsbRoles {
+    private static final String PARTNER = "stat -L -c '%d:%i' /sys/class/typec/port0-partner";
+    private static final String PROBE = "before=$(" + PARTNER + " 2>/dev/null); "
+            + "dumpsys -t 4 usb ports || exit 92; after=$(" + PARTNER + " 2>/dev/null); "
+            + "if [ -n \"$before\" ] && [ \"$before\" = \"$after\" ]; then "
+            + "printf 'USB_POWER_PARTNER=%s\\n' \"$after\"; fi";
+    private static final Pattern ROLE_PAIR = Pattern.compile(
+            "(?m)^[ \\t]*(?:role_combinations=)?\\{[ \\t]*\\r?\\n"
+            + "[ \\t]*power_role=(source|sink|no-power)\\r?\\n"
+            + "[ \\t]*data_role=(host|device|no-data)\\r?\\n[ \\t]*\\}");
+
+    enum Power {
+        SOURCE("source", "Source"), SINK("sink", "Sink"), UNKNOWN("", "Unknown");
+
+        final String value;
+        final String label;
+
+        Power(String value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        Power opposite() {
+            if (this == SOURCE) return SINK;
+            if (this == SINK) return SOURCE;
+            return UNKNOWN;
+        }
+    }
+
+    enum Data {
+        HOST("host", "Host"), DEVICE("device", "Device"), UNKNOWN("", "Unknown");
+
+        final String value;
+        final String label;
+
+        Data(String value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+    }
+
+    enum Outcome { CONFIRMED, UNSUPPORTED, CONNECTION_CHANGED, FAILED, TIMEOUT, ROOT }
+
+    static final class Port {
+        static final Port UNKNOWN = new Port(Power.UNKNOWN, Data.UNKNOWN, "", false);
+
+        final Power power;
+        final Data data;
+        final String partner;
+        final boolean canSwap;
+
+        Port(Power power, Data data, String partner, boolean canSwap) {
+            this.power = power;
+            this.data = data;
+            this.partner = partner;
+            this.canSwap = canSwap;
+        }
+
+        boolean sameConnection(Port other) {
+            return !partner.isEmpty() && partner.equals(other.partner);
+        }
+    }
+
+    interface Runner {
+        RootClient.Reply run(String command, int timeoutSeconds);
+    }
+
+    private UsbRoles() {}
+
+    static Port read(Runner runner) {
+        RootClient.Reply reply = runner.run(PROBE, 7);
+        return reply.problem == RootClient.Problem.NONE ? parse(reply.output) : Port.UNKNOWN;
+    }
+
+    static Outcome swap(Runner runner, Port confirmed, Power target, boolean supportedDevice) {
+        if (!supportedDevice || !confirmed.canSwap || target == Power.UNKNOWN
+                || target != confirmed.power.opposite()) {
+            return Outcome.UNSUPPORTED;
+        }
+        RootClient.Reply preflight = runner.run(PROBE, 7);
+        if (preflight.problem == RootClient.Problem.TIMEOUT) return Outcome.TIMEOUT;
+        if (preflight.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
+        if (preflight.problem != RootClient.Problem.NONE) return Outcome.FAILED;
+
+        Port current = parse(preflight.output);
+        if (!current.sameConnection(confirmed) || current.power != confirmed.power
+                || current.data != confirmed.data) {
+            return Outcome.CONNECTION_CHANGED;
+        }
+        if (!current.canSwap) return Outcome.UNSUPPORTED;
+
+        RootClient.Reply change = runner.run(swapCommand(current, target), 7);
+        if (change.problem == RootClient.Problem.TIMEOUT) return Outcome.TIMEOUT;
+        if (change.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
+        if (change.problem != RootClient.Problem.NONE) return Outcome.FAILED;
+
+        RootClient.Reply readback = runner.run("sleep 1; " + PROBE, 8);
+        if (readback.problem == RootClient.Problem.TIMEOUT) return Outcome.TIMEOUT;
+        if (readback.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
+        if (readback.problem != RootClient.Problem.NONE) return Outcome.FAILED;
+        Port after = parse(readback.output);
+        return after.sameConnection(confirmed) && after.power == target && after.data == confirmed.data
+                ? Outcome.CONFIRMED : Outcome.FAILED;
+    }
+
+    private static String swapCommand(Port port, Power target) {
+        // Check the same attachment and unchanged roles immediately before calling UsbService.
+        return "[ \"$(" + PARTNER + " 2>/dev/null)\" = '" + port.partner + "' ] || exit 92; "
+                + requireRole("power_role", port.power.value)
+                + requireRole("data_role", port.data.value)
+                + "exec dumpsys -t 4 usb set-port-roles port0 " + target.value + " " + port.data.value;
+    }
+
+    private static String requireRole(String node, String role) {
+        return "read -r active < /sys/class/typec/port0/" + node + " || exit 92; "
+                + "case \"$active\" in '" + role + "'|*'[" + role + "]'*) ;; *) exit 92;; esac; ";
+    }
+
+    static Port parse(String dump) {
+        if (!"false".equals(field(dump, "is_simulation_active"))) return Port.UNKNOWN;
+        String port = block(dump, "usb_ports", "{", "}");
+        if (port.isEmpty()) {
+            // AOSP groups repeated fields into an array. Require one unambiguous port.
+            String ports = block(dump, "usb_ports", "[", "]");
+            port = block(ports, "", "{", "}");
+        }
+        if (!"port0".equals(field(block(port, "port", "{", "}"), "id"))) return Port.UNKNOWN;
+        String status = block(port, "status", "{", "}");
+        if (!"true".equals(field(status, "connected"))) return Port.UNKNOWN;
+        String combinations = block(status, "role_combinations", "[", "]");
+        String direct = block(status, "role_combinations", "{", "}");
+        status = status.replace(combinations, "").replace(direct, "");
+        String powerRole = field(status, "power_role");
+        String dataRole = field(status, "data_role");
+        Power power = "source".equals(powerRole) ? Power.SOURCE
+                : "sink".equals(powerRole) ? Power.SINK : Power.UNKNOWN;
+        Data data = "host".equals(dataRole) ? Data.HOST
+                : "device".equals(dataRole) ? Data.DEVICE : Data.UNKNOWN;
+        String partner = field(dump, "USB_POWER_PARTNER");
+        if (!partner.matches("[0-9]{1,20}:[0-9]{1,20}")) partner = "";
+        boolean supported = false;
+        Matcher pair = ROLE_PAIR.matcher(combinations.isEmpty() ? "role_combinations={\n" + direct + "}\n"
+                : combinations);
+        while (pair.find()) {
+            if (power.opposite().value.equals(pair.group(1)) && data.value.equals(pair.group(2))) {
+                supported = true;
+            }
+        }
+        boolean canSwap = supported && !partner.isEmpty()
+                && "true".equals(field(port, "can_change_power_role"));
+        return new Port(power, data, partner, canSwap);
+    }
+
+    private static String field(String text, String name) {
+        Matcher match = Pattern.compile("(?m)^[ \\t]*" + name + "=([^\\r\\n]+)$").matcher(text);
+        if (!match.find()) return "";
+        String value = match.group(1).trim();
+        return match.find() ? "" : value;
+    }
+
+    private static String block(String text, String name, String start, String end) {
+        String prefix = name.isEmpty() ? "" : name + "=";
+        Matcher match = Pattern.compile("(?ms)^([ \\t]*)" + prefix + Pattern.quote(start)
+                + "[ \\t]*\\r?\\n(.*?)^\\1" + Pattern.quote(end) + "[ \\t]*\\r?$").matcher(text);
+        if (!match.find()) return "";
+        String body = match.group(2);
+        return match.find() ? "" : body;
+    }
+}

@@ -1,8 +1,11 @@
 package io.jimmy.usbpower;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.StatusBarManager;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
@@ -12,6 +15,7 @@ import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -39,6 +43,11 @@ public final class MainActivity extends Activity {
     private int accent;
     private int onAccent;
     private boolean busy;
+    private boolean roleBusy;
+    private boolean roleFallback;
+    private UsbRoles.Port role = UsbRoles.Port.UNKNOWN;
+    private TextView roleStatus;
+    private Button roleButton;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -84,6 +93,13 @@ public final class MainActivity extends Activity {
         details = text("", 14, muted, false);
         status.addView(details, row(8));
 
+        roleStatus = text("", 14, muted, false);
+        status.addView(roleStatus, row(8));
+        roleButton = button("Đổi vai trò nguồn USB", 48);
+        roleButton.setOnClickListener(view -> requestRole());
+        content.addView(roleButton, row(10));
+        renderRole(UsbRoles.Port.UNKNOWN);
+
         TextView modeHeading = text("Chọn chế độ", 18, foreground, true);
         if (Build.VERSION.SDK_INT >= 28) modeHeading.setAccessibilityHeading(true);
         content.addView(modeHeading, row(22));
@@ -116,7 +132,7 @@ public final class MainActivity extends Activity {
     }
 
     private void perform(RootClient.Mode requested) {
-        if (busy) return;
+        if (busy || roleBusy) return;
         busy = true;
         setControls();
         message.setText(requested == null ? "Đang đọc driver USB…" : "Đang áp dụng và kiểm tra lại…");
@@ -128,14 +144,7 @@ public final class MainActivity extends Activity {
         if (isDestroyed() || isFinishing()) return;
         busy = false;
         RootClient.State state = result.state;
-        current = state.mode;
-        modeTitle.setText(current.label);
-        boolean known = current != RootClient.Mode.UNKNOWN;
-        details.setVisibility(known ? View.VISIBLE : View.GONE);
-        if (known) {
-            details.setText(getString(R.string.driver_values, state.sinkEnabled, state.sinkCurrent,
-                    state.sourceEnabled));
-        }
+        showDriver(state);
         if (result.problem != RootClient.Problem.NONE) {
             message.setText(result.problem.message);
         } else if (result.confirmed) {
@@ -146,6 +155,121 @@ public final class MainActivity extends Activity {
             message.setText("");
         }
         setControls();
+        if (result.problem == RootClient.Problem.ROOT || result.problem == RootClient.Problem.TIMEOUT) {
+            renderRole(UsbRoles.Port.UNKNOWN);
+        } else {
+            refreshRole();
+        }
+    }
+
+    private void showDriver(RootClient.State state) {
+        current = state.mode;
+        modeTitle.setText(current.label);
+        boolean known = current != RootClient.Mode.UNKNOWN;
+        details.setVisibility(known ? View.VISIBLE : View.GONE);
+        if (known) {
+            details.setText(getString(R.string.driver_values, state.sinkEnabled, state.sinkCurrent,
+                    state.sourceEnabled));
+        }
+    }
+
+    private void refreshRole() {
+        roleFallback = false;
+        roleBusy = true;
+        setControls();
+        RootClient.background(() -> {
+            UsbRoles.Port port = UsbRoles.read(RootClient::executeShell);
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                roleBusy = false;
+                renderRole(port);
+                setControls();
+            });
+        });
+    }
+
+    private void renderRole(UsbRoles.Port port) {
+        role = port;
+        roleStatus.setText("Vai trò nguồn  " + port.power.label + "\nVai trò dữ liệu  " + port.data.label);
+        roleButton.setText(port.canSwap && supportsNativeRoleSwitch() && !roleFallback
+                ? "Đổi vai trò nguồn USB" : "Mở cài đặt USB");
+    }
+
+    private boolean supportsNativeRoleSwitch() {
+        return Build.VERSION.SDK_INT == 37 && "cheetah".equals(Build.DEVICE);
+    }
+
+    private void requestRole() {
+        if (busy || roleBusy) return;
+        UsbRoles.Port shown = role;
+        boolean nativeSwitch = shown.canSwap && supportsNativeRoleSwitch() && !roleFallback;
+        if (!nativeSwitch) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Cài đặt USB")
+                    .setMessage("Mở Thiết bị đã kết nối → USB để xem tùy chọn của Android. "
+                            + "Đổi vai trò có thể gián đoạn USB tethering hoặc truyền tệp (MTP).")
+                    .setNegativeButton("Hủy", null)
+                    .setPositiveButton("Mở Cài đặt", (dialog, which) -> openUsbSettings())
+                    .show();
+            return;
+        }
+        UsbRoles.Power target = shown.power.opposite();
+        new AlertDialog.Builder(this)
+                .setTitle("Chuyển sang " + target.label + "?")
+                .setMessage("Yêu cầu giữ vai trò dữ liệu " + shown.data.label
+                        + ". Kết nối USB tethering hoặc truyền tệp (MTP) có thể bị gián đoạn.")
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Xác nhận", (dialog, which) -> changeRole(shown, target))
+                .show();
+    }
+
+    private void openUsbSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            showToast("Mở Cài đặt → Thiết bị đã kết nối → USB");
+        }
+    }
+
+    private void changeRole(UsbRoles.Port shown, UsbRoles.Power target) {
+        if (busy || roleBusy || isFinishing() || isDestroyed()) return;
+        roleBusy = true;
+        setControls();
+        message.setText("Đang yêu cầu đổi vai trò và kiểm tra lại…");
+        boolean supported = supportsNativeRoleSwitch();
+        RootClient.background(() -> {
+            UsbRoles.Outcome result = UsbRoles.swap(RootClient::executeShell, shown, target, supported);
+            UsbRoles.Port port = UsbRoles.read(RootClient::executeShell);
+            RootClient.Result driver = RootClient.readStatus();
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                roleBusy = false;
+                roleFallback = result == UsbRoles.Outcome.FAILED || result == UsbRoles.Outcome.UNSUPPORTED
+                        || result == UsbRoles.Outcome.TIMEOUT;
+                renderRole(port);
+                showDriver(driver.state);
+                setControls();
+                switch (result) {
+                    case CONFIRMED:
+                        message.setText("Đã xác nhận vai trò mới và giữ vai trò dữ liệu.");
+                        break;
+                    case CONNECTION_CHANGED:
+                        message.setText("Kết nối hoặc vai trò đã thay đổi. Kiểm tra lại trước khi xác nhận.");
+                        break;
+                    case UNSUPPORTED:
+                        message.setText("Không có tổ hợp giữ nguyên vai trò dữ liệu. Xem Cài đặt USB.");
+                        break;
+                    case TIMEOUT:
+                        message.setText("Hết thời gian xác minh vai trò USB.");
+                        break;
+                    case ROOT:
+                        message.setText(RootClient.Problem.ROOT.message);
+                        break;
+                    default:
+                        message.setText("Android chưa xác nhận vai trò mới. Kiểm tra trạng thái hiện tại.");
+                }
+            });
+        });
     }
 
     private void setControls() {
@@ -153,12 +277,13 @@ public final class MainActivity extends Activity {
             Button button = entry.getValue();
             boolean selected = current == entry.getKey();
             button.setSelected(selected);
-            button.setEnabled(current.selectable() && !busy);
+            button.setEnabled(current.selectable() && !busy && !roleBusy);
             button.setAlpha(button.isEnabled() || selected ? 1f : 0.65f);
             styleButton(button, selected);
         }
-        refresh.setEnabled(!busy);
-        refresh.setAlpha(busy ? 0.65f : 1f);
+        refresh.setEnabled(!busy && !roleBusy);
+        refresh.setAlpha(refresh.isEnabled() ? 1f : 0.65f);
+        roleButton.setEnabled(!busy && !roleBusy);
     }
 
     private void requestTile() {
