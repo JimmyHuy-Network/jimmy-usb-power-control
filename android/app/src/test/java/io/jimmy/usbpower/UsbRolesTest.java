@@ -107,6 +107,18 @@ public final class UsbRolesTest {
         assertEquals(2, commands.size());
     }
 
+    @Test public void bracketedKernelRolesAreReadOnlyFallbackWithoutUsbServicePort() {
+        String fallback = "USB_POWER_PARTNER=112:221\nUSB_POWER_POWER=source [sink]\nUSB_POWER_DATA=host [device]\n";
+        UsbRoles.Port state = UsbRoles.parse(fallback);
+        assertEquals(UsbRoles.Power.SINK, state.power);
+        assertEquals(UsbRoles.Data.DEVICE, state.data);
+        assertFalse(state.canSwap);
+        assertEquals(UsbRoles.Outcome.UNSUPPORTED, UsbRoles.swap((command, timeout) -> {
+            throw new AssertionError(command);
+        }, state, UsbRoles.Power.SOURCE, true));
+        assertEquals(UsbRoles.Power.UNKNOWN, UsbRoles.parse(fallback.substring(fallback.indexOf('\n') + 1)).power);
+    }
+
     private static RootClient.Reply ok(String text) {
         return new RootClient.Reply(RootClient.Problem.NONE, text);
     }

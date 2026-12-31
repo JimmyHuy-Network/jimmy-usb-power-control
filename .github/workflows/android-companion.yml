@@ -36,7 +36,7 @@ jobs:
         run: python3 android/tests/test_module_contract.py
       - name: Run Android unit tests and build debug APK
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Verify APK and record SHA-256
         id: verify
         shell: bash
@@ -49,7 +49,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
           grep -F 'CN=Android Debug' apk-signature.txt
           "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
-          grep -F "package: name='io.jimmy.usbpower' versionCode='103' versionName='1.0.3'" apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='104' versionName='1.0.4'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
           apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'
@@ -91,6 +91,14 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      - name: Upload instrumentation APK for CI
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-startup-instrumentation
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 3
+          if-no-files-found: error
+
   android-startup:
     needs: debug
     runs-on: ubuntu-24.04
@@ -126,6 +134,10 @@ jobs:
           pattern: Jimmy-USB-Power-Control-debug-*
           path: apk
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-startup-instrumentation
+          path: android-instrumentation
       - name: Start ADB before booting the emulator
         run: adb start-server
       - name: Run launcher and USB service checks

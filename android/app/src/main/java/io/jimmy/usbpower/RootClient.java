@@ -53,6 +53,11 @@ final class RootClient {
         MODULE("Không tìm thấy module Jimmy USB Power Control trong Magisk."),
         DRIVER("Không đọc được trạng thái driver USB."),
         TIMEOUT("Yêu cầu hết thời gian chờ. Kiểm tra quyền root và thử lại."),
+        MODULE_BUSY("Module đang bận hoặc lỗi khóa điều khiển USB. Hãy cập nhật module Magisk."),
+        CONNECT_USB("Module yêu cầu kết nối thiết bị USB trước."),
+        BATTERY("Module yêu cầu pin trên 15% để chặn nhận nguồn."),
+        EXTERNAL_LIMIT("Android đang quản lý giới hạn USB. Kiểm tra Cài đặt USB."),
+        SERVICE("Dịch vụ module hoặc kết nối USB không sẵn sàng."),
         CHANGE_FAILED("Module không xác nhận thao tác. Kiểm tra kết nối USB và trạng thái hiện tại."),
         READBACK_MISMATCH("Driver báo chế độ khác với chế độ đã chọn. Kiểm tra trạng thái hiện tại.");
 
@@ -158,7 +163,8 @@ final class RootClient {
             return new Result(state, Problem.TIMEOUT, false);
         }
         if (change.problem != Problem.NONE) {
-            return new Result(state, Problem.CHANGE_FAILED, false);
+            Problem problem = change.problem == Problem.DRIVER ? Problem.CHANGE_FAILED : change.problem;
+            return new Result(state, problem, false);
         }
         if (state.mode != requested) {
             return new Result(state, Problem.READBACK_MISMATCH, false);
@@ -213,7 +219,24 @@ final class RootClient {
         if (exitCode == MODULE_MISSING) {
             return new Reply(Problem.MODULE, "");
         }
-        if (exitCode != 0 || output.length() >= OUTPUT_LIMIT) {
+        if (output.length() >= OUTPUT_LIMIT) return new Reply(Problem.DRIVER, "");
+        if (exitCode != 0) {
+            for (String line : output.split("\\r?\\n")) {
+                switch (line) {
+                    case "USB controller busy":
+                        return new Reply(Problem.MODULE_BUSY, "");
+                    case "Connect USB first":
+                        return new Reply(Problem.CONNECT_USB, "");
+                    case "Charging can only be blocked above 15% battery.":
+                        return new Reply(Problem.BATTERY, "");
+                    case "External USB limit detected. Check Android first.":
+                        return new Reply(Problem.EXTERNAL_LIMIT, "");
+                    case "USB session changed or service unavailable. Check connection and reboot.":
+                        return new Reply(Problem.SERVICE, "");
+                    default:
+                        break;
+                }
+            }
             return new Reply(Problem.DRIVER, "");
         }
         return new Reply(Problem.NONE, output);

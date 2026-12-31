@@ -5,10 +5,16 @@ import java.util.regex.Pattern;
 
 final class UsbRoles {
     private static final String PARTNER = "stat -L -c '%d:%i' /sys/class/typec/port0-partner";
+    private static final String TYPE_C = "/sys/class/typec/port0/";
     private static final String PROBE = "before=$(" + PARTNER + " 2>/dev/null); "
-            + "dumpsys -t 4 usb ports || exit 92; after=$(" + PARTNER + " 2>/dev/null); "
+            + "dumpsys -t 4 usb ports; "
+            + "power=$(cat " + TYPE_C + "power_role 2>/dev/null); "
+            + "data=$(cat " + TYPE_C + "data_role 2>/dev/null); "
+            + "after=$(" + PARTNER + " 2>/dev/null); "
             + "if [ -n \"$before\" ] && [ \"$before\" = \"$after\" ]; then "
-            + "printf 'USB_POWER_PARTNER=%s\\n' \"$after\"; fi";
+            + "printf '%s\\n' \"USB_POWER_PARTNER=$after\" \"USB_POWER_POWER=$power\" "
+            + "\"USB_POWER_DATA=$data\"; fi";
+    private static final Pattern ACTIVE_ROLE = Pattern.compile("\\[([a-z-]+)\\]");
     private static final Pattern ROLE_PAIR = Pattern.compile(
             "(?m)^[ \\t]*(?:role_combinations=)?\\{[ \\t]*\\r?\\n"
             + "[ \\t]*power_role=(source|sink|no-power)\\r?\\n"
@@ -122,27 +128,26 @@ final class UsbRoles {
     }
 
     static Port parse(String dump) {
-        if (!"false".equals(field(dump, "is_simulation_active"))) return Port.UNKNOWN;
+        String partner = field(dump, "USB_POWER_PARTNER");
+        if (!partner.matches("[0-9]{1,20}:[0-9]{1,20}")) return Port.UNKNOWN;
+        if (!"false".equals(field(dump, "is_simulation_active"))) return fallback(dump, partner);
         String port = block(dump, "usb_ports", "{", "}");
         if (port.isEmpty()) {
             // AOSP groups repeated fields into an array. Require one unambiguous port.
             String ports = block(dump, "usb_ports", "[", "]");
             port = block(ports, "", "{", "}");
         }
-        if (!"port0".equals(field(block(port, "port", "{", "}"), "id"))) return Port.UNKNOWN;
+        if (!"port0".equals(field(block(port, "port", "{", "}"), "id"))) return fallback(dump, partner);
         String status = block(port, "status", "{", "}");
-        if (!"true".equals(field(status, "connected"))) return Port.UNKNOWN;
+        if (!"true".equals(field(status, "connected"))) return fallback(dump, partner);
         String combinations = block(status, "role_combinations", "[", "]");
         String direct = block(status, "role_combinations", "{", "}");
         status = status.replace(combinations, "").replace(direct, "");
         String powerRole = field(status, "power_role");
         String dataRole = field(status, "data_role");
-        Power power = "source".equals(powerRole) ? Power.SOURCE
-                : "sink".equals(powerRole) ? Power.SINK : Power.UNKNOWN;
-        Data data = "host".equals(dataRole) ? Data.HOST
-                : "device".equals(dataRole) ? Data.DEVICE : Data.UNKNOWN;
-        String partner = field(dump, "USB_POWER_PARTNER");
-        if (!partner.matches("[0-9]{1,20}:[0-9]{1,20}")) partner = "";
+        Power power = power(powerRole);
+        Data data = data(dataRole);
+        if (power == Power.UNKNOWN || data == Data.UNKNOWN) return fallback(dump, partner);
         boolean supported = false;
         Matcher pair = ROLE_PAIR.matcher(combinations.isEmpty() ? "role_combinations={\n" + direct + "}\n"
                 : combinations);
@@ -154,6 +159,31 @@ final class UsbRoles {
         boolean canSwap = supported && !partner.isEmpty()
                 && "true".equals(field(port, "can_change_power_role"));
         return new Port(power, data, partner, canSwap);
+    }
+
+    private static Port fallback(String dump, String partner) {
+        Power power = power(activeRole(field(dump, "USB_POWER_POWER")));
+        Data data = data(activeRole(field(dump, "USB_POWER_DATA")));
+        return new Port(power, data, partner, false);
+    }
+
+    private static String activeRole(String value) {
+        Matcher match = ACTIVE_ROLE.matcher(value);
+        if (!match.find()) return value;
+        String role = match.group(1);
+        return match.find() ? "" : role;
+    }
+
+    private static Power power(String value) {
+        if ("source".equals(value)) return Power.SOURCE;
+        if ("sink".equals(value)) return Power.SINK;
+        return Power.UNKNOWN;
+    }
+
+    private static Data data(String value) {
+        if ("host".equals(value)) return Data.HOST;
+        if ("device".equals(value)) return Data.DEVICE;
+        return Data.UNKNOWN;
     }
 
     private static String field(String text, String name) {

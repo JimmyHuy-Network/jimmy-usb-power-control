@@ -97,6 +97,17 @@ public final class RootClientTest {
         assertEquals(RootClient.Problem.NONE, RootClient.classify(0, driver).problem);
     }
 
+    @Test public void lockFailureExplainsModuleProblemAndStillShowsDriverReadback() {
+        RootClient.Reply blocked = RootClient.classify(1,
+                "USB_POWER_ROOT_OK\nflock: flock: Bad file descriptor\nUSB controller busy\n");
+        RootClient.Result result = RootClient.transact(command -> command.equals("status")
+                ? ok(report("normal", "0", "0", "0")) : blocked, RootClient.Mode.BLOCK_OUT);
+        assertEquals(RootClient.Problem.MODULE_BUSY, result.problem);
+        assertEquals(RootClient.Mode.NORMAL, result.state.mode);
+        assertEquals("", blocked.output);
+        assertFalse(result.confirmed);
+    }
+
     private static RootClient.Reply ok(String output) {
         return new RootClient.Reply(RootClient.Problem.NONE, output);
     }
