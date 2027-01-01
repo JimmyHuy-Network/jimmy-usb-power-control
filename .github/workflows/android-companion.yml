@@ -1,0 +1,153 @@
+name: Android companion
+
+on:
+  push:
+    branches: ['main', 'feat/android-controller']
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-companion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Check Magisk module CLI contract
+        run: python3 android/tests/test_module_contract.py
+      - name: Run Android unit tests and build debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify APK and record SHA-256
+        id: verify
+        shell: bash
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p apk
+          apk=apk/Jimmy-USB-Power-Control-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
+          grep -F 'CN=Android Debug' apk-signature.txt
+          "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='104' versionName='1.0.4'" apk-badging.txt
+          grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
+          apkanalyzer manifest print "$apk" > apk-manifest.xml
+          python3 - <<'PY'
+          from xml.etree import ElementTree
+
+          ns = "{http://schemas.android.com/apk/res/android}"
+          manifest = ElementTree.parse("apk-manifest.xml").getroot()
+          sdk = manifest.find("uses-sdk")
+          assert sdk.get(ns + "minSdkVersion") == "26"
+          assert sdk.get(ns + "targetSdkVersion") == "35"
+          assert not any(element.tag.startswith("uses-permission") for element in manifest)
+          app = manifest.find("application")
+          assert app.get(ns + "debuggable") == "true"
+          assert app.get(ns + "allowBackup") == "false"
+          activity, = app.findall("activity")
+          assert activity.get(ns + "name") in (".MainActivity", "io.jimmy.usbpower.MainActivity")
+          assert activity.get(ns + "exported") == "true"
+          service, = app.findall("service")
+          assert service.get(ns + "name") in (".PowerTile", "io.jimmy.usbpower.PowerTile")
+          assert service.get(ns + "exported") == "true"
+          assert service.get(ns + "permission") == "android.permission.BIND_QUICK_SETTINGS_TILE"
+          action, = service.findall("intent-filter/action")
+          assert action.get(ns + "name") == "android.service.quicksettings.action.QS_TILE"
+          PY
+          (
+            cd apk
+            sha256sum Jimmy-USB-Power-Control-debug.apk | tee SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          read -r sha _ < apk/SHA256SUMS
+          printf 'sha256=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          printf 'Debug APK SHA-256: %s\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jimmy-USB-Power-Control-debug-${{ steps.verify.outputs.sha256 }}
+          path: apk/
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload instrumentation APK for CI
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-startup-instrumentation
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 3
+          if-no-files-found: error
+
+  android-startup:
+    needs: debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: '37.2'
+            sdk: '37'
+            target: google_apis_ps16k
+          - image: '35'
+            sdk: '35'
+            target: google_apis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Grant the runner access to KVM
+        run: |
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod u+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Jimmy-USB-Power-Control-debug-*
+          path: apk
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-startup-instrumentation
+          path: android-instrumentation
+      - name: Install emulator and system image
+        env:
+          ANDROID_IMAGE: ${{ matrix.image }}
+          ANDROID_TARGET: ${{ matrix.target }}
+        run: sdkmanager --install emulator "system-images;android-${ANDROID_IMAGE};${ANDROID_TARGET};x86_64"
+      - name: Verify app from launcher on Android
+        env:
+          ANDROID_IMAGE: ${{ matrix.image }}
+          ANDROID_TARGET: ${{ matrix.target }}
+          ANDROID_API: ${{ matrix.sdk }}
+        run: bash android/tests/boot_emulator.sh "$ANDROID_IMAGE" "$ANDROID_API" "$ANDROID_TARGET"
