@@ -117,8 +117,10 @@ jobs:
         include:
           - image: '37.2'
             sdk: '37'
+            target: google_apis_ps16k
           - image: '35'
             sdk: '35'
+            target: google_apis
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,9 +151,11 @@ jobs:
       - name: Install emulator and system image
         env:
           ANDROID_IMAGE: ${{ matrix.image }}
-        run: sdkmanager --install emulator "system-images;android-${ANDROID_IMAGE};google_apis;x86_64"
+          ANDROID_TARGET: ${{ matrix.target }}
+        run: sdkmanager --install emulator "system-images;android-${ANDROID_IMAGE};${ANDROID_TARGET};x86_64"
       - name: Verify app from launcher on Android
         env:
           ANDROID_IMAGE: ${{ matrix.image }}
+          ANDROID_TARGET: ${{ matrix.target }}
           ANDROID_API: ${{ matrix.sdk }}
-        run: bash android/tests/boot_emulator.sh "$ANDROID_IMAGE" "$ANDROID_API"
+        run: bash android/tests/boot_emulator.sh "$ANDROID_IMAGE" "$ANDROID_API" "$ANDROID_TARGET"
