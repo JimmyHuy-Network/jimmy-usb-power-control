@@ -1,7 +1,7 @@
 id=jimmy_usb_power_control
 name=Jimmy USB Power Control
-version=1.0.4
-versionCode=104
+version=1.0.5
+versionCode=105
 author=Jimmy Huy & ChatGPT
 description=USB snapshot: Unknown | Action shows before and after. Reopen Magisk to refresh.
 updateJson=https://github.com/JimmyHuy-Network/jimmy-usb-power-control/releases/latest/download/update.json
