@@ -4,11 +4,14 @@ set -euo pipefail
 image=$1
 api=$2
 avd=usb-power-ci
+export ANDROID_AVD_HOME="$RUNNER_TEMP/usb-power-avds"
+mkdir -p "$ANDROID_AVD_HOME"
 export ANDROID_SERIAL=emulator-5554
 adb start-server
 printf 'no\n' | avdmanager create avd --force --name "$avd" \
-  --package "system-images;android-$image;google_apis;x86_64" --device pixel_7
-cat >> "$HOME/.android/avd/$avd.avd/config.ini" <<'INI'
+  --package "system-images;android-$image;google_apis;x86_64" --device pixel_7 \
+  --path "$ANDROID_AVD_HOME/$avd.avd"
+cat >> "$ANDROID_AVD_HOME/$avd.avd/config.ini" <<'INI'
 hw.cpu.ncore=4
 hw.ramSize=4096M
 disk.dataPartition.size=6144M
