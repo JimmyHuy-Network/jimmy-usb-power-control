@@ -2,7 +2,7 @@ name: Android companion
 
 on:
   push:
-    branches: ['feat/android-controller']
+    branches: ['main', 'feat/android-controller']
   pull_request:
     paths:
       - 'android/**'

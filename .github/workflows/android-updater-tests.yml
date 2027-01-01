@@ -2,7 +2,7 @@ name: Android updater runtime
 
 on:
   push:
-    branches: ['feat/android-apk-updates']
+    branches: ['main', 'feat/android-apk-updates']
     paths:
       - 'android/**'
       - '.github/workflows/android-updater-tests.yml'

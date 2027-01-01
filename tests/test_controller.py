@@ -2,6 +2,7 @@
 The runtime module has no test path overrides; tests rewrite a temporary copy.
 """
 import os
+import fcntl
 import json
 import zipfile
 import time
@@ -344,6 +345,101 @@ class ControllerTest(Fixture):
             service.terminate()
             service.wait(timeout=5)
 
+class LockTest(Fixture):
+    def wrapper(self, body):
+        lock = self.root / "flock"
+        lock.write_text(body)
+        lock.chmod(0o755)
+
+    def test_private_descriptors(self):
+        # Emulate a shell that keeps descriptors 8/9 private across exec.
+        real = shutil.which("flock", path=self.env["PATH"])
+        self.assertIsNotNone(real)
+        self.wrapper(f"""#!/usr/bin/env python3
+import os, sys
+os.closerange(3, 256)
+os.execv({real!r}, ["flock", *sys.argv[1:]])
+""")
+        (self.driver/"usb_limit_sink_current").write_text("0\n")
+        self.check_mode("normal", 0, 0)
+        self.run_command("set", "block-out")
+        self.check_mode("block-out", 0, 1)
+        self.run_command("set", "normal")
+        self.check_mode("normal", 0, 0)
+        subprocess.run(["sh", self.module/"action.sh"], env=self.env,
+                       check=True, capture_output=True, timeout=10)
+        self.check_mode("block-in", 1, 0)
+
+    def test_lock_error_is_fatal_before_cleanup_or_action(self):
+        self.run_command("set", "block-out")
+        self.partner.rmdir()
+        self.wrapper("#!/bin/sh\necho 'flock: flock: Bad file descriptor' >&2\nexit 1\n")
+        for args in (("set","normal"), ("cycle",), ("reconcile",), ("restore",), ("monitor",)):
+            result = self.run_command(*args, ok=False)
+            self.assertEqual(result.stderr.count("Bad file descriptor"), 1)
+            self.assertNotIn("busy", result.stderr)
+            self.check_mode("block-out", 0, 1)
+            self.assertTrue((self.state_dir/"session").exists())
+        self.assertFalse(self.log.exists())
+        (self.root/"flock").unlink()
+        self.run_command("reconcile")
+        self.check_mode("normal", 0, 0)
+
+    def test_cli_holds_lock_until_action_can_run(self):
+        entered = self.root/"entered"
+        resume = self.root/"resume"
+        self.script.write_text(self.source.replace("apply_limit() {", f"""apply_limit() {{
+    if [ "$cmd" = set ]; then
+        touch '{entered}'
+        while [ ! -e '{resume}' ]; do sleep 0.05; done
+    fi"""))
+        cli = subprocess.Popen(["sh", self.script, "set", "block-out"],
+                               env=self.env, stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                if entered.exists():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(entered.exists())
+            with (self.state_dir/"control.lock").open("r+") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with subprocess.Popen(["sh", self.module/"action.sh"], env=self.env,
+                                  stdout=subprocess.DEVNULL) as action:
+                try:
+                    time.sleep(0.2)
+                    self.assertIsNone(action.poll())
+                    self.check_mode("normal", 0, 0)
+                finally:
+                    resume.touch()
+                self.assertEqual(cli.wait(timeout=5), 0)
+                self.assertEqual(action.wait(timeout=10), 0)
+            self.check_mode("data-only", 1, 1)
+        finally:
+            resume.touch()
+            cli.wait(timeout=5)
+
+    def test_single_monitor_and_kernel_unlock(self):
+        def start():
+            return subprocess.Popen(["sh", self.module/"service.sh"], env=self.env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        for _ in range(2):
+            service = start()
+            try:
+                for _ in range(100):
+                    if str(service.pid) in (self.state_dir/"monitor").read_text().split():
+                        break
+                    time.sleep(0.05)
+                self.assertIn(str(service.pid), (self.state_dir/"monitor").read_text().split())
+                other = self.run_command("monitor", ok=False)
+                self.assertIn("monitor busy", other.stderr)
+                self.assertIn(str(service.pid), (self.state_dir/"monitor").read_text().split())
+            finally:
+                service.kill()
+                service.wait(timeout=5)
+
+
 class PackageTest(Fixture):
     def setUp(self):
         super().setUp()
@@ -363,7 +459,8 @@ class PackageTest(Fixture):
             if not local.get("updateJson"): return "manual"
             return feed["versionCode"]>int(local["versionCode"])
         self.assertEqual(check({"versionCode":"101"},self.feed),"manual")
-        self.assertEqual(self.feed["versionCode"],104)
+        self.assertEqual(self.feed["versionCode"],105)
+        self.assertTrue(check(dict(props,versionCode="104"),self.feed))
         self.assertTrue(check(dict(props,versionCode="103"),self.feed))
         self.assertTrue(check(dict(props,versionCode="102"),self.feed))
         dist=SOURCE.parents[1]/"dist"
