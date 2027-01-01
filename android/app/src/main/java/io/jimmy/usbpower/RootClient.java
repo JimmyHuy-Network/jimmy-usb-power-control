@@ -20,6 +20,9 @@ final class RootClient {
     private static final String CONTROL = "/data/adb/modules/jimmy_usb_power_control/control.sh";
     private static final String ROOT_MARKER = "USB_POWER_ROOT_OK";
     private static final int MODULE_MISSING = 91;
+    private static final String BATTERY_GUARD = "read -r capacity < /sys/class/power_supply/battery/capacity || exit 94; "
+            + "case \"$capacity\" in ''|*[!0-9]*) exit 94;; esac; "
+            + "[ \"$capacity\" -gt 15 ] && [ \"$capacity\" -le 100 ] || exit 94; ";
     private static final int OUTPUT_LIMIT = 4096;
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final Transport ROOT = RootClient::execute;
@@ -267,6 +270,7 @@ final class RootClient {
         if (!hasRootMarker(output)) {
             return new Reply(Problem.ROOT, "");
         }
+        if (exitCode == 94) return new Reply(Problem.BATTERY, "", true);
         if (exitCode == MODULE_MISSING) {
             return new Reply(Problem.MODULE, "", true);
         }
@@ -291,6 +295,28 @@ final class RootClient {
             return new Reply(Problem.DRIVER, "", true);
         }
         return new Reply(Problem.NONE, output, true);
+    }
+
+    static boolean batteryAllowsBlockIn() {
+        return executeShell(BATTERY_GUARD + "true", 5).problem == Problem.NONE;
+    }
+
+    static String guardMode(Mode expected) {
+        if (!expected.selectable()) throw new IllegalArgumentException("Unconfirmed USB mode");
+        return "driver=$(sh " + CONTROL + " status) || exit 92; "
+                + "printf '%s\\n' \"$driver\" | grep -Fxq 'MODE=" + expected.value + "' || exit 92; ";
+    }
+
+    static String directionSafeguards(Mode initial, Mode requested) {
+        return guardMode(initial) + (requested == Mode.BLOCK_IN ? BATTERY_GUARD : "");
+    }
+
+    static Result setDirectionLimit(Mode requested, Mode initial, UsbRoles.Port port) {
+        return transact(command -> {
+            if (!command.startsWith("set ")) return execute(command);
+            return executeShell(directionSafeguards(initial, requested) + UsbRoles.samePartnerAndRoles(port)
+                    + "exec sh " + CONTROL + " " + command, 15);
+        }, requested);
     }
 
     static Result readStatus() {

@@ -151,7 +151,13 @@ public final class MainActivity extends Activity {
         for (RootClient.Mode mode : RootClient.Mode.values()) {
             if (!mode.selectable()) continue;
             Button button = button(mode.label + "\n" + mode.description, 64);
-            button.setOnClickListener(view -> perform(mode));
+            button.setOnClickListener(view -> {
+                if (mode == RootClient.Mode.BLOCK_IN || mode == RootClient.Mode.BLOCK_OUT) {
+                    requestPowerDirection(mode);
+                } else {
+                    perform(mode);
+                }
+            });
             modes.put(mode, button);
             content.addView(button, row(8));
         }
@@ -217,6 +223,115 @@ public final class MainActivity extends Activity {
             }
             setControls();
         });
+    }
+
+    private void requestPowerDirection(RootClient.Mode mode) {
+        if (!rootGranted || busy || roleBusy || roleDialog != null) return;
+        roleBusy = true;
+        setControls();
+        roleMessage.setText("Đang kiểm tra chiều cấp nguồn và kết nối…");
+        boolean supportedDevice = supportsNativeDataRoleSwitch();
+        RootClient.background(() -> {
+            PowerDirection.Plan plan = PowerDirection.prepare(PowerDirection.NATIVE, mode, supportedDevice);
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                roleBusy = false;
+                renderRole(plan.port);
+                setControls();
+                if (plan.canProceed()) {
+                    String detail = mode.label + " sẽ yêu cầu " + plan.target.label
+                            + " rồi xác minh vai trò trước khi áp dụng giới hạn. ";
+                    if (plan.kind == PowerDirection.Kind.COUPLED) {
+                        detail += "Android chỉ hỗ trợ đổi kèm vai trò dữ liệu sang " + plan.data.label
+                                + ". Kết nối, USB tethering hoặc MTP có thể bị ngắt.";
+                    } else {
+                        detail += "Vai trò dữ liệu " + plan.data.label + " được giữ nguyên.";
+                        if (plan.kind == PowerDirection.Kind.INDEPENDENT) {
+                            detail += " Kết nối USB có thể bị gián đoạn.";
+                        }
+                    }
+                    roleMessage.setText("");
+                    showDirectionDialog("Xác nhận chiều cấp nguồn USB", detail, mode, plan, true);
+                } else {
+                    String detail = plan.kind == PowerDirection.Kind.BATTERY
+                            ? "Block IN cần pin trên 15% và phải đọc được mức pin."
+                            : plan.kind == PowerDirection.Kind.UNSUPPORTED
+                                ? "Android không báo tổ hợp vai trò hỗ trợ cho chiều nguồn đã chọn."
+                                : "Chưa xác minh được kết nối, vai trò hoặc chế độ từ module.";
+                    roleMessage.setText(detail);
+                    showDirectionDialog("Chưa thể chuyển chiều nguồn", detail, mode, null,
+                            plan.kind != PowerDirection.Kind.BATTERY);
+                }
+            });
+        });
+    }
+
+    private void showDirectionDialog(String title, String detail, RootClient.Mode mode,
+                                     PowerDirection.Plan plan, boolean allowLimitOnly) {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(detail + (allowLimitOnly
+                        ? "\n\nChỉ chặn nguồn áp dụng giới hạn qua module và không gửi lệnh đổi vai trò." : ""))
+                .setNegativeButton("Hủy", null);
+        if (plan != null) dialog.setPositiveButton("Xác nhận", (view, which) -> applyPowerDirection(plan));
+        if (allowLimitOnly) dialog.setNeutralButton("Chỉ chặn nguồn", (view, which) -> perform(mode));
+        roleDialog = dialog.create();
+        roleDialog.setOnDismissListener(view -> roleDialog = null);
+        roleDialog.show();
+    }
+
+    private void applyPowerDirection(PowerDirection.Plan plan) {
+        if (busy || roleBusy || !rootGranted) return;
+        roleBusy = true;
+        setControls();
+        roleMessage.setText("Đang xác minh vai trò nguồn và áp dụng giới hạn…");
+        RootClient.background(() -> {
+            PowerDirection.Result result = PowerDirection.apply(PowerDirection.NATIVE, plan);
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                roleBusy = false;
+                if (lostAccess(result.driver.problem)) {
+                    rootGranted = false;
+                    showRootResult(result.driver.problem);
+                }
+                renderRole(result.port);
+                showDriver(result.driver.state);
+                setControls();
+                String feedback = directionFeedback(plan, result);
+                roleMessage.setText(feedback);
+                if (rootGranted && result.outcome != PowerDirection.Outcome.CONFIRMED
+                        && result.outcome != PowerDirection.Outcome.BATTERY) {
+                    showDirectionDialog("Chưa xác nhận đổi nguồn và áp dụng giới hạn", feedback,
+                            plan.requested, null, true);
+                }
+            });
+        });
+    }
+
+    private String directionFeedback(PowerDirection.Plan plan, PowerDirection.Result result) {
+        switch (result.outcome) {
+            case CONFIRMED:
+                return "Driver đã xác nhận " + plan.requested.label + ". Vai trò nguồn " + result.port.power.label
+                        + " · dữ liệu " + result.port.data.label + ".";
+            case CONNECTION_CHANGED:
+                return "Kết nối hoặc vai trò đã thay đổi. Xem trạng thái đọc lại trước khi thao tác.";
+            case DRIVER_CHANGED:
+                return "Module báo chế độ khác hoặc chưa đọc được trạng thái. Chưa yêu cầu đổi nguồn.";
+            case BATTERY:
+                return "Block IN cần pin trên 15% và phải đọc được mức pin.";
+            case UNSUPPORTED:
+                return "Android không hỗ trợ tổ hợp vai trò đã xác nhận.";
+            case LIMIT_FAILED:
+                return "Đã đọc được vai trò nguồn " + result.port.power.label + " nhưng module chưa xác nhận giới hạn. "
+                        + result.driver.problem.message;
+            case ROLE_FAILED:
+            default:
+                if (result.roleFailure == UsbRoles.Outcome.TIMEOUT) return "Hết thời gian xác minh đổi nguồn.";
+                if (result.roleFailure == UsbRoles.Outcome.CONNECTION_CHANGED) {
+                    return "Cáp hoặc vai trò đã đổi trong lúc yêu cầu. Chưa áp dụng giới hạn mới.";
+                }
+                return "Android không xác nhận vai trò " + plan.target.label + ". Chưa áp dụng giới hạn mới.";
+        }
     }
 
     private void perform(RootClient.Mode requested) {

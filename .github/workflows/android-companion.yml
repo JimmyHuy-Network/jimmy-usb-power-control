@@ -2,7 +2,7 @@ name: Android companion
 
 on:
   push:
-    branches: ['main', 'feat/android-controller', 'feat/android-usb-data-role', 'feat/android-root-request', 'feat/magisk-manual-root-grant']
+    branches: ['main', 'feat/android-controller', 'feat/android-usb-data-role', 'feat/android-root-request', 'feat/magisk-manual-root-grant', 'feat/android-power-direction']
   pull_request:
     paths:
       - 'android/**'
@@ -49,7 +49,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
           grep -F 'CN=Android Debug' apk-signature.txt
           "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
-          grep -F "package: name='io.jimmy.usbpower' versionCode='108' versionName='1.0.8'" apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='109' versionName='1.0.9'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
           apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'

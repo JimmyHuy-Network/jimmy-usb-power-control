@@ -39,13 +39,13 @@ final class UpdateInstallProbe {
         File wrongPackage = new File(directory, "wrong-package.apk");
         File original = new File(directory, "current.apk");
         File downgrade = new File(directory, "downgrade.apk");
-        require(installedCode() == 108, "Unexpected installed APK version");
-        verify(newer, "1.0.9", 109, digest(newer));
-        reject(newer, "1.0.9", 109, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        require(installedCode() == 109, "Unexpected installed APK version");
+        verify(newer, "1.0.10", 110, digest(newer));
+        reject(newer, "1.0.10", 110, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "SHA-256");
-        reject(wrongSigner, "1.0.9", 109, digest(wrongSigner), "Chữ ký");
-        reject(wrongPackage, "1.0.9", 109, digest(wrongPackage), "Tên gói");
-        reject(original, "1.0.8", 108, digest(original), "phiên bản");
+        reject(wrongSigner, "1.0.10", 110, digest(wrongSigner), "Chữ ký");
+        reject(wrongPackage, "1.0.10", 110, digest(wrongPackage), "Tên gói");
+        reject(original, "1.0.9", 109, digest(original), "phiên bản");
         reject(downgrade, "1.0.4", 104, digest(downgrade), "phiên bản");
 
         Intent installer = updater.installer(newer);
@@ -66,12 +66,12 @@ final class UpdateInstallProbe {
             tapDialog("Hủy");
             instrumentation.awaitAndAct(() ->
                     require(StartupTest.findWindowPrefix("Cài APK đã xác minh?") == null, "Cancel left the dialog open"));
-            require(monitor.getHits() == 0 && installedCode() == 108, "Cancel launched the installer");
+            require(monitor.getHits() == 0 && installedCode() == 109, "Cancel launched the installer");
 
             instrumentation.runOnMainSync(() -> flow[0].showVerified(newer));
             tapDialog("Mở trình cài đặt");
             instrumentation.awaitAndAct(() -> require(monitor.getHits() == 1, "Missing opt-in installer intent"));
-            require(installedCode() == 108, "Opt-in replaced the app without Android confirmation");
+            require(installedCode() == 109, "Opt-in replaced the app without Android confirmation");
         } finally {
             instrumentation.removeMonitor(monitor);
         }
