@@ -180,6 +180,79 @@ public final class UsbRolesTest {
                         "    can_change_power_role=false\n    can_change_data_role=" + changeable + "\n");
     }
 
+    @Test public void fullDumpsysFallbackReadsCoupledPhysicalPortWithoutDeviceMetadata() throws Exception {
+        String section = filterPortManager(fullDump("source", "host", false));
+        assertFalse(section.contains("PRIVATE_DEVICE_DESCRIPTOR"));
+        assertFalse(section.contains("PRIVATE_DEVICE_HISTORY"));
+        UsbRoles.Port port = UsbRoles.parse(section + "USB_POWER_PARTNER=112:221\n");
+        assertTrue(port.capabilitiesKnown);
+        assertEquals(UsbRoles.Power.SINK, port.power);
+        assertEquals(UsbRoles.Data.DEVICE, port.data);
+        assertFalse(port.canSwapData);
+        assertFalse(port.canSwap);
+        assertEquals(UsbRoles.Outcome.UNSUPPORTED, UsbRoles.swapData((command, timeout) -> {
+            throw new AssertionError(command);
+        }, port, UsbRoles.Data.HOST, true));
+    }
+
+    @Test public void fullDumpsysCanConfirmAnIndependentDataSwapAtTheSamePowerRole() throws Exception {
+        String section = filterPortManager(fullDump("sink", "host", true));
+        String before = section + "USB_POWER_PARTNER=112:221\n";
+        String after = section.replaceFirst("data_role=device", "data_role=host") + "USB_POWER_PARTNER=112:221\n";
+        UsbRoles.Port port = UsbRoles.parse(before);
+        assertTrue(port.canSwapData);
+        assertFalse(port.canSwap);
+        List<String> commands = new ArrayList<>();
+        UsbRoles.Outcome result = UsbRoles.swapData((command, timeout) -> {
+            commands.add(command);
+            if (commands.size() == 1) return ok(before);
+            if (commands.size() == 2) return ok("");
+            return ok(after);
+        }, port, UsbRoles.Data.HOST, true);
+        assertEquals(UsbRoles.Outcome.CONFIRMED, result);
+        assertEquals(3, commands.size());
+        assertTrue(commands.get(1).endsWith("set-port-roles port0 sink host"));
+        assertFalse(commands.get(0).contains("set-port-roles"));
+        assertFalse(commands.get(2).contains("set-port-roles"));
+    }
+
+    @Test public void fullDumpsysFilterRejectsIncompleteAndOversizeSections() throws Exception {
+        assertEquals("", filterPortManager("  port_manager={\n    can_change_data_role=true\n"));
+        String oversized = String.format("%3000s", "end");
+        assertEquals("", filterPortManager("  port_manager={\n" + oversized + "\n  }\n"));
+    }
+
+    private static String filterPortManager(String full) throws Exception {
+        Process process = new ProcessBuilder("sh", "-c", UsbRoles.PORT_MANAGER_FILTER + "usb_port_manager").start();
+        try (java.io.OutputStream stdin = process.getOutputStream()) {
+            stdin.write(full.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        try (java.io.InputStream stdout = process.getInputStream()) {
+            String output = new String(stdout.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            process.waitFor();
+            return output;
+        }
+    }
+
+    private static String fullDump(String targetPower, String targetData, boolean canChangeData) {
+        return "USB MANAGER STATE (dumpsys usb):\n{\n"
+                + "  device_manager={\n    PRIVATE_DEVICE_DESCRIPTOR=serial\n  }\n"
+                + "  port_manager={\n    is_simulation_active=false\n"
+                + "    usb_ports={\n      port={\n        id=port0\n        supported_modes=dual\n"
+                + "        supports_compliance_warnings=true\n      }\n"
+                + "      status={\n        connected=true\n        current_mode=ufp\n"
+                + "        power_role=sink\n        data_role=device\n"
+                + "        role_combinations=[\n"
+                + "          {\n            power_role=" + targetPower + "\n            data_role=" + targetData + "\n          }\n"
+                + "          {\n            power_role=sink\n            data_role=device\n          }\n        ]\n"
+                + "        contaminant_presence_status=not detected\n        usb_data_status=enabled\n"
+                + "        is_power_transfer_limited=false\n        power_brick_connection_status=disconnected\n"
+                + "        compliance_warning_status=[]\n      }\n"
+                + "      can_change_mode=true\n      can_change_power_role=false\n"
+                + "      can_change_data_role=" + canChangeData + "\n    }\n    usb_hal_version=20\n  }\n"
+                + "  settings_manager={\n    PRIVATE_DEVICE_HISTORY=serial\n  }\n}\n";
+    }
+
     private static RootClient.Reply ok(String text) {
         return new RootClient.Reply(RootClient.Problem.NONE, text);
     }

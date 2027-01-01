@@ -6,8 +6,23 @@ import java.util.regex.Pattern;
 final class UsbRoles {
     private static final String PARTNER = "stat -L -c '%d:%i' /sys/class/typec/port0-partner";
     private static final String TYPE_C = "/sys/class/typec/port0/";
+    static final String PORT_MANAGER_FILTER = "usb_port_manager() { "
+            + "prefix=; found=; section=; "
+            + "while IFS= read -r line; do "
+            + "if [ -z \"$found\" ]; then "
+            + "case \"$line\" in *'port_manager={') "
+            + "prefix=${line%'port_manager={'}; "
+            + "case \"$prefix\" in *[![:blank:]]*) continue;; esac; found=1;; esac; "
+            + "else "
+            + "section=\"$section\n$line\"; "
+            + "[ \"${#section}\" -le 2800 ] || return 1; "
+            + "if [ \"$line\" = \"$prefix}\" ]; then printf '%s\\n' \"$section\"; return 0; fi; "
+            + "fi; done; return 1; }; ";
     static final String PROBE = "before=$(" + PARTNER + " 2>/dev/null); "
-            + "dumpsys -t 4 usb ports; "
+            + PORT_MANAGER_FILTER
+            + "ports=$(dumpsys -t 2 usb ports 2>/dev/null); "
+            + "case \"$ports\" in *'usb_ports='*) ;; *) ports=$(dumpsys -t 3 usb 2>/dev/null | usb_port_manager);; esac; "
+            + "if [ \"${#ports}\" -le 2800 ]; then printf '%s\\n' \"$ports\"; fi; "
             + "power=$(cat " + TYPE_C + "power_role 2>/dev/null); "
             + "data=$(cat " + TYPE_C + "data_role 2>/dev/null); "
             + "after=$(" + PARTNER + " 2>/dev/null); "
@@ -59,20 +74,22 @@ final class UsbRoles {
     enum Outcome { CONFIRMED, UNSUPPORTED, CONNECTION_CHANGED, FAILED, TIMEOUT, ROOT }
 
     static final class Port {
-        static final Port UNKNOWN = new Port(Power.UNKNOWN, Data.UNKNOWN, "", false, false);
+        static final Port UNKNOWN = new Port(Power.UNKNOWN, Data.UNKNOWN, "", false, false, false);
 
         final Power power;
         final Data data;
         final String partner;
         final boolean canSwap;
         final boolean canSwapData;
+        final boolean capabilitiesKnown;
 
-        Port(Power power, Data data, String partner, boolean canSwap, boolean canSwapData) {
+        Port(Power power, Data data, String partner, boolean canSwap, boolean canSwapData, boolean capabilitiesKnown) {
             this.power = power;
             this.data = data;
             this.partner = partner;
             this.canSwap = canSwap;
             this.canSwapData = canSwapData;
+            this.capabilitiesKnown = capabilitiesKnown;
         }
 
         boolean sameConnection(Port other) {
@@ -183,13 +200,13 @@ final class UsbRoles {
         }
         boolean canSwap = supportsPower && "true".equals(field(port, "can_change_power_role"));
         boolean canSwapData = supportsData && "true".equals(field(port, "can_change_data_role"));
-        return new Port(power, data, partner, canSwap, canSwapData);
+        return new Port(power, data, partner, canSwap, canSwapData, true);
     }
 
     private static Port fallback(String dump, String partner) {
         Power power = power(activeRole(field(dump, "USB_POWER_POWER")));
         Data data = data(activeRole(field(dump, "USB_POWER_DATA")));
-        return new Port(power, data, partner, false, false);
+        return new Port(power, data, partner, false, false, false);
     }
 
     private static String activeRole(String value) {
