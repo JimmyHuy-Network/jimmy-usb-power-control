@@ -27,5 +27,5 @@ fi
 
 # Exercise Android's signed replacement check independently from the opt-in UI test.
 adb install -r android-update-fixtures/same-signer.apk
-adb shell dumpsys package "$package" | grep -E 'versionCode=107([[:space:]]|$)'
+adb shell dumpsys package "$package" | grep -E 'versionCode=108([[:space:]]|$)'
 adb shell run-as "$package" cat files/updater-ci-state | tr -d '\r' | grep -Fx keep-after-update

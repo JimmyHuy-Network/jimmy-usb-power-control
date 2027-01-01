@@ -52,6 +52,8 @@ public final class MainActivity extends Activity {
     private boolean roleFallback;
     private UsbRoles.Port role = UsbRoles.Port.UNKNOWN;
     private TextView roleStatus;
+    private Button rootAccess;
+    private boolean rootGranted;
     private Button roleButton;
     private Button dataButton;
     private Button usbSettings;
@@ -63,7 +65,7 @@ public final class MainActivity extends Activity {
             if (!isInitialStickyBroadcast() && (role.data != UsbRoles.Data.UNKNOWN
                     || current != RootClient.Mode.UNKNOWN)) {
                 if (roleDialog != null) roleDialog.dismiss();
-                perform(null);
+                invalidateStatus();
             }
         }
     };
@@ -114,6 +116,13 @@ public final class MainActivity extends Activity {
 
         roleStatus = text("", 14, muted, false);
         status.addView(roleStatus, row(8));
+        message = text("", 14, muted, false);
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.setText("Bấm Yêu cầu quyền root để mở yêu cầu Superuser.");
+        content.addView(message, row(14));
+        rootAccess = button("Yêu cầu quyền root", 48);
+        rootAccess.setOnClickListener(view -> requestRoot());
+        content.addView(rootAccess, row(12));
         roleButton = button("Đổi vai trò nguồn USB", 48);
         roleButton.setOnClickListener(view -> requestRole());
         content.addView(roleButton, row(10));
@@ -139,12 +148,8 @@ public final class MainActivity extends Activity {
             content.addView(button, row(8));
         }
 
-        message = text("", 14, muted, false);
-        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(message, row(14));
-
         refresh = button("Đọc lại trạng thái", 48);
-        refresh.setOnClickListener(view -> perform(null));
+        refresh.setOnClickListener(view -> requestRoot());
         content.addView(refresh, row(12));
         Button tile = button("Thêm nút Cài đặt nhanh", 48);
         tile.setOnClickListener(view -> requestTile());
@@ -169,21 +174,45 @@ public final class MainActivity extends Activity {
     @Override public void onStop() {
         unregisterReceiver(usbChanges);
         if (roleDialog != null) roleDialog.dismiss();
+        if (!busy && !roleBusy) invalidateStatus();
         super.onStop();
     }
 
-    @Override public void onResume() {
-        super.onResume();
-        perform(null);
+    private void invalidateStatus() {
+        if (busy || roleBusy) return;
+        showDriver(RootClient.State.UNKNOWN);
+        renderRole(UsbRoles.Port.UNKNOWN);
+        roleMessage.setText("");
+        if (rootGranted) message.setText("Bấm Đọc lại trạng thái để kiểm tra kết nối USB.");
+        setControls();
     }
 
-    private void perform(RootClient.Mode requested) {
+    private void requestRoot() {
         if (busy || roleBusy) return;
         busy = true;
         setControls();
-        message.setText(requested == null ? "Đang đọc driver USB…" : "Đang áp dụng và kiểm tra lại…");
-        if (requested == null) RootClient.status(this::render);
-        else RootClient.set(requested, this::render);
+        message.setText(rootGranted ? "Đang đọc trạng thái USB…" : "Đang chờ trình quản lý root xác nhận…");
+        RootClient.requestAccess(access -> {
+            if (isDestroyed() || isFinishing()) return;
+            busy = false;
+            rootGranted = access.granted;
+            roleFallback = false;
+            dataFallback = false;
+            showDriver(access.driver.state);
+            renderRole(access.port);
+            roleMessage.setText("");
+            message.setText(access.driver.problem == RootClient.Problem.NONE
+                    ? "Đã xác nhận quyền root và đọc trạng thái USB." : access.driver.problem.message);
+            setControls();
+        });
+    }
+
+    private void perform(RootClient.Mode requested) {
+        if (busy || roleBusy || !rootGranted) return;
+        busy = true;
+        setControls();
+        message.setText("Đang áp dụng và kiểm tra lại…");
+        RootClient.set(requested, this::render);
     }
 
     private void render(RootClient.Result result) {
@@ -201,15 +230,23 @@ public final class MainActivity extends Activity {
             message.setText("");
         }
         setControls();
-        if (result.problem == RootClient.Problem.ROOT || result.problem == RootClient.Problem.TIMEOUT) {
+        if (lostAccess(result.problem)) {
+            rootGranted = false;
             renderRole(UsbRoles.Port.UNKNOWN);
+            setControls();
         } else {
             refreshRole();
         }
     }
 
+    private boolean lostAccess(RootClient.Problem problem) {
+        return problem == RootClient.Problem.ROOT || problem == RootClient.Problem.NO_SU
+                || problem == RootClient.Problem.TIMEOUT;
+    }
+
     private void showDriver(RootClient.State state) {
         current = state.mode;
+        RootClient.setVisibleMode(current);
         modeTitle.setText(current.label);
         boolean known = current != RootClient.Mode.UNKNOWN;
         details.setVisibility(known ? View.VISIBLE : View.GONE);
@@ -317,7 +354,8 @@ public final class MainActivity extends Activity {
                 boolean fallback = result != UsbRoles.Outcome.CONFIRMED;
                 if (dataChange) dataFallback = fallback;
                 else roleFallback = fallback;
-                renderRole(port);
+                if (lostAccess(driver.problem)) rootGranted = false;
+                renderRole(rootGranted ? port : UsbRoles.Port.UNKNOWN);
                 showDriver(driver.state);
                 setControls();
                 switch (result) {
@@ -349,10 +387,13 @@ public final class MainActivity extends Activity {
             Button button = entry.getValue();
             boolean selected = current == entry.getKey();
             button.setSelected(selected);
-            button.setEnabled(current.selectable() && !busy && !roleBusy);
+            button.setEnabled(rootGranted && current.selectable() && !busy && !roleBusy);
             button.setAlpha(button.isEnabled() || selected ? 1f : 0.65f);
             styleButton(button, selected);
         }
+        rootAccess.setVisibility(rootGranted ? View.GONE : View.VISIBLE);
+        rootAccess.setEnabled(!busy && !roleBusy);
+        refresh.setVisibility(rootGranted ? View.VISIBLE : View.GONE);
         refresh.setEnabled(!busy && !roleBusy);
         refresh.setAlpha(refresh.isEnabled() ? 1f : 0.65f);
         roleButton.setEnabled(!busy && !roleBusy);

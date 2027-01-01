@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 final class UsbRoles {
     private static final String PARTNER = "stat -L -c '%d:%i' /sys/class/typec/port0-partner";
     private static final String TYPE_C = "/sys/class/typec/port0/";
-    private static final String PROBE = "before=$(" + PARTNER + " 2>/dev/null); "
+    static final String PROBE = "before=$(" + PARTNER + " 2>/dev/null); "
             + "dumpsys -t 4 usb ports; "
             + "power=$(cat " + TYPE_C + "power_role 2>/dev/null); "
             + "data=$(cat " + TYPE_C + "data_role 2>/dev/null); "
