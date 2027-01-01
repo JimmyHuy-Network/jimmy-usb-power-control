@@ -107,15 +107,6 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - name: Build updater fixtures with this runner's test certificates
-        run: bash android/tests/build_update_fixtures.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: updater-test-fixtures
-          path: android-update-fixtures/
-          retention-days: 3
-          if-no-files-found: error
-
   android-startup:
     needs: debug
     runs-on: ubuntu-24.04
@@ -155,11 +146,6 @@ jobs:
         with:
           name: android-startup-instrumentation
           path: android-instrumentation
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: updater-test-fixtures
-          path: android-update-fixtures
       - name: Install emulator and system image
         env:
           ANDROID_IMAGE: ${{ matrix.image }}

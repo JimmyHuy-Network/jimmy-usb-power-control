@@ -1,0 +1,53 @@
+name: Android updater runtime
+
+on:
+  push:
+    branches: ['feat/android-apk-updates']
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-updater-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  updater:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Grant the runner access to KVM
+        run: |
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod u+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build and verify app and instrumentation APKs
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Stage the test APKs and build signed fixtures
+        run: |
+          mkdir apk android-instrumentation
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk/Jimmy-USB-Power-Control-debug.apk
+          (cd apk && sha256sum Jimmy-USB-Power-Control-debug.apk > SHA256SUMS)
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk android-instrumentation/
+          bash android/tests/build_update_fixtures.sh
+      - name: Install emulator and system image
+        run: sdkmanager --install emulator 'system-images;android-35;google_apis;x86_64'
+      - name: Verify updater opt-in and Android replacement
+        env:
+          SMOKE_SCRIPT: android/tests/updater_emulator_smoke.sh
+        run: bash android/tests/boot_emulator.sh 35 35

@@ -99,25 +99,25 @@ final class ApkUpdater {
 
     void verifyDownload(Candidate candidate, File file, long bytes, String digest)
             throws IOException, PackageManager.NameNotFoundException {
-    if (!candidate.release.matchesDownload(bytes, digest)) {
-        throw new InvalidApk("SHA-256 hoặc kích thước APK không khớp.");
-    }
+        if (!candidate.release.matchesDownload(bytes, digest)) {
+            throw new InvalidApk("SHA-256 hoặc kích thước APK không khớp.");
+        }
 
-    PackageManager manager = context.getPackageManager();
-    PackageInfo current = currentPackage();
-    PackageInfo archive = manager.getPackageArchiveInfo(file.getAbsolutePath(), signingFlags());
-    if (archive == null) throw new InvalidApk("Không đọc được APK cập nhật.");
-    if (!context.getPackageName().equals(archive.packageName)
-            || versionCode(archive) <= versionCode(current)
-            || versionCode(archive) != candidate.versionCode
-            || !candidate.release.version.equals(archive.versionName)) {
-        throw new InvalidApk("Tên gói hoặc phiên bản APK không khớp.");
-    }
-    if (!UpdateRelease.compatible(context.getPackageName(), archive.packageName, versionCode(current),
-            versionCode(archive), candidate.versionCode, candidate.release.version, archive.versionName,
-            signers(current), signers(archive))) {
-        throw new InvalidApk("Chữ ký APK khác bản đang cài. Bản debug cần chuyển sang bản ký phát hành.");
-    }
+        PackageManager manager = context.getPackageManager();
+        PackageInfo current = currentPackage();
+        PackageInfo archive = manager.getPackageArchiveInfo(file.getAbsolutePath(), signingFlags());
+        if (archive == null) throw new InvalidApk("Không đọc được APK cập nhật.");
+        if (!context.getPackageName().equals(archive.packageName)
+                || versionCode(archive) <= versionCode(current)
+                || versionCode(archive) != candidate.versionCode
+                || !candidate.release.version.equals(archive.versionName)) {
+            throw new InvalidApk("Tên gói hoặc phiên bản APK không khớp.");
+        }
+        if (!UpdateRelease.compatible(context.getPackageName(), archive.packageName, versionCode(current),
+                versionCode(archive), candidate.versionCode, candidate.release.version, archive.versionName,
+                signers(current), signers(archive))) {
+            throw new InvalidApk("Chữ ký APK khác bản đang cài. Bản debug cần chuyển sang bản ký phát hành.");
+        }
     }
 
     Intent installer(File file) {
