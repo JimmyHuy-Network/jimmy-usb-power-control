@@ -17,9 +17,22 @@ hw.ramSize=4096M
 disk.dataPartition.size=6144M
 INI
 
-gpu=swiftshader
-if [[ "$api" == 35 ]]; then gpu=swangle; fi
-"$ANDROID_HOME/emulator/emulator" -port 5554 -avd "$avd" -no-window -gpu "$gpu" \
+gpu=swangle
+emulator="$ANDROID_HOME/emulator/emulator"
+if [[ "$api" == 37 ]]; then
+  # Emulator 37.3.10 aborts in SurfaceFlinger on this image in CI.
+  pinned="$RUNNER_TEMP/emulator-37.2.12"
+  mkdir -p "$pinned"
+  curl --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' \
+    --output "$pinned/emulator.zip" \
+    https://dl.google.com/android/repository/emulator-linux_x64-16428233.zip
+  (cd "$pinned" && printf '%s  %s\n' \
+    b08fc43d8608d2955f607f1b287beb525041e730086bdca3af152accac3af9c1 emulator.zip | sha256sum -c -)
+  unzip -q "$pinned/emulator.zip" -d "$pinned"
+  emulator="$pinned/emulator/emulator"
+  gpu=swiftshader
+fi
+"$emulator" -port 5554 -avd "$avd" -no-window -gpu "$gpu" \
   -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics > emulator.log 2>&1 &
 emulator_pid=$!
 shutdown() {
