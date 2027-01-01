@@ -151,7 +151,7 @@ final class RootClient {
         });
     }
 
-    static Access requestAccess(Transport transport) {
+    static Access probeAccess(Transport transport) {
         Reply reply = transport.run(ACCESS_READBACK);
         Result driver = transact(command -> reply, null);
         boolean granted = reply.rootVerified;

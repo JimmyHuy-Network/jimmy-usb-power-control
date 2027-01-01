@@ -110,7 +110,7 @@ public final class RootClientTest {
 
     @Test public void explicitAccessUsesOneReadOnlyRequestAndVerifiesUidAndDriver() {
         List<String> commands = new ArrayList<>();
-        RootClient.Access access = RootClient.requestAccess(command -> {
+        RootClient.Access access = RootClient.probeAccess(command -> {
             commands.add(command);
             return RootClient.classify(0, "USB_POWER_ROOT_OK\n" + report("normal", "0", "0", "0"));
         });
@@ -129,7 +129,7 @@ public final class RootClientTest {
                 new RootClient.Reply(RootClient.Problem.TIMEOUT, "")
         };
         for (RootClient.Reply failure : failures) {
-            RootClient.Access access = RootClient.requestAccess(command -> failure);
+            RootClient.Access access = RootClient.probeAccess(command -> failure);
             assertFalse(access.granted);
             assertEquals(RootClient.Mode.UNKNOWN, access.driver.state.mode);
             assertEquals(failure.problem, access.driver.problem);
@@ -139,8 +139,8 @@ public final class RootClientTest {
     }
 
     @Test public void retryCanGrantRootWhileMissingModuleKeepsModesDisabled() {
-        RootClient.Access first = RootClient.requestAccess(command -> RootClient.classify(1, "Denied"));
-        RootClient.Access retry = RootClient.requestAccess(command ->
+        RootClient.Access first = RootClient.probeAccess(command -> RootClient.classify(1, "Denied"));
+        RootClient.Access retry = RootClient.probeAccess(command ->
                 RootClient.classify(91, "USB_POWER_ROOT_OK\n"));
         assertFalse(first.granted);
         assertTrue(retry.granted);
