@@ -3,13 +3,14 @@ set -euo pipefail
 
 image=$1
 api=$2
+target=${3:-google_apis}
 avd=usb-power-ci
 export ANDROID_AVD_HOME="$RUNNER_TEMP/usb-power-avds"
 mkdir -p "$ANDROID_AVD_HOME"
 export ANDROID_SERIAL=emulator-5554
 adb start-server
 printf 'no\n' | avdmanager create avd --force --name "$avd" \
-  --package "system-images;android-$image;google_apis;x86_64" --device pixel_7 \
+  --package "system-images;android-$image;$target;x86_64" --device pixel_7 \
   --path "$ANDROID_AVD_HOME/$avd.avd"
 cat >> "$ANDROID_AVD_HOME/$avd.avd/config.ini" <<'INI'
 hw.cpu.ncore=4
@@ -17,7 +18,7 @@ hw.ramSize=4096M
 disk.dataPartition.size=6144M
 INI
 
-gpu=swangle
+graphics=(-gpu swangle -feature -Vulkan)
 emulator="$ANDROID_HOME/emulator/emulator"
 if [[ "$api" == 37 ]]; then
   # Emulator 37.3.10 aborts in SurfaceFlinger on this image in CI.
@@ -30,10 +31,10 @@ if [[ "$api" == 37 ]]; then
     b08fc43d8608d2955f607f1b287beb525041e730086bdca3af152accac3af9c1 emulator.zip | sha256sum -c -)
   unzip -q "$pinned/emulator.zip" -d "$pinned"
   emulator="$pinned/emulator/emulator"
-  gpu=swiftshader
+  graphics=(-gpu lavapipe)
 fi
-"$emulator" -port 5554 -avd "$avd" -no-window -gpu "$gpu" \
-  -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics > emulator.log 2>&1 &
+"$emulator" -port 5554 -avd "$avd" -no-window "${graphics[@]}" \
+  -no-snapshot -noaudio -no-boot-anim -no-metrics > emulator.log 2>&1 &
 emulator_pid=$!
 shutdown() {
   rc=$?
