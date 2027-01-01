@@ -146,7 +146,7 @@ final class RootClient {
     static void requestAccess(AccessCallback callback) {
         Handler main = new Handler(Looper.getMainLooper());
         WORK.execute(() -> {
-            Access access = requestAccess(command -> executeShell(command, 60));
+            Access access = probeAccess(command -> executeShell(command, 60));
             main.post(() -> callback.complete(access));
         });
     }
