@@ -55,10 +55,20 @@ ready() {
   timeout 8 adb shell cmd package path android | grep -q '^package:'
 }
 
+# On API 37 the emulator's gesture-handle color sampling crashes SurfaceFlinger.
+# Use Android's standard three-button navigation on this test device.
+navigation_ready() {
+  local overlay=com.android.internal.systemui.navbar.threebutton
+  if [[ "$api" != 37 ]]; then return 0; fi
+  if timeout 5 adb shell cmd overlay list android | grep -Fq "[x] $overlay"; then return 0; fi
+  timeout 8 adb shell cmd overlay enable-exclusive --category "$overlay" || return 1
+  return 1
+}
+
 consecutive=0
 for ((attempt=0; attempt<75; attempt++)); do
   kill -0 "$emulator_pid"
-  if ready; then
+  if ready && navigation_ready; then
     ((consecutive+=1))
     if ((consecutive >= 3)); then break; fi
   else
