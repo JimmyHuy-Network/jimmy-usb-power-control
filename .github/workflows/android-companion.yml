@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: '37.0'
+          - image: '37.2'
             sdk: '37'
           - image: '35'
             sdk: '35'
