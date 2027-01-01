@@ -223,8 +223,7 @@ public final class UsbRolesTest {
     }
 
     @Test public void coupledDirectionRequiresPowerDeliveryAndAnExplicitNativePair() throws Exception {
-        String section = filterPortManager(fullDump("source", "host", false)
-                .replace("      can_change_power_role=false", "      can_change_mode=true\n      can_change_power_role=false"));
+        String section = filterPortManager(fullDump("source", "host", false));
         String marker = "USB_POWER_PARTNER=112:221\n";
         String before = section + marker + "USB_POWER_PD=yes\n";
         UsbRoles.Port limitedPc = UsbRoles.parse(section + marker + "USB_POWER_PD=no\n");
