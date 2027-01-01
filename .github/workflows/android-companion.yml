@@ -2,7 +2,7 @@ name: Android companion
 
 on:
   push:
-    branches: ['main', 'feat/android-controller', 'feat/android-usb-data-role', 'feat/android-root-request']
+    branches: ['main', 'feat/android-controller', 'feat/android-usb-data-role', 'feat/android-root-request', 'feat/magisk-manual-root-grant']
   pull_request:
     paths:
       - 'android/**'
@@ -49,7 +49,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee apk-signature.txt
           grep -F 'CN=Android Debug' apk-signature.txt
           "$tools/aapt2" dump badging "$apk" | tee apk-badging.txt
-          grep -F "package: name='io.jimmy.usbpower' versionCode='107' versionName='1.0.7'" apk-badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='108' versionName='1.0.8'" apk-badging.txt
           grep -F "launchable-activity: name='io.jimmy.usbpower.MainActivity'" apk-badging.txt
           apkanalyzer manifest print "$apk" > apk-manifest.xml
           python3 - <<'PY'
@@ -61,6 +61,7 @@ jobs:
           assert sdk.get(ns + "minSdkVersion") == "26"
           assert sdk.get(ns + "targetSdkVersion") == "35"
           permissions = {element.get(ns + "name") for element in manifest if element.tag.startswith("uses-permission")}
+          assert [element.get(ns + "name") for element in manifest.findall("queries/package")] == ["com.topjohnwu.magisk"]
           expected = {"android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"}
           assert expected <= permissions <= expected | {"io.jimmy.usbpower.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
           providers = manifest.findall("application/provider")

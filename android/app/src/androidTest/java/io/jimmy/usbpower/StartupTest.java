@@ -49,6 +49,7 @@ public final class StartupTest extends Instrumentation {
                         "Missing root failure feedback");
                 View retry = find(decor, "Yêu cầu quyền root");
                 require(retry != null && retry.isEnabled(), "Missing enabled root retry");
+                require(find(decor, "Mở Magisk") == null, "Magisk launch cannot be offered when absent");
                 View data = find(decor, "Đổi thiết bị điều khiển USB");
                 require(data != null && !data.isEnabled(), "Unknown connection must not permit a native data swap");
                 View settings = find(decor, "Mở cài đặt USB");

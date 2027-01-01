@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private UsbRoles.Port role = UsbRoles.Port.UNKNOWN;
     private TextView roleStatus;
     private Button rootAccess;
+    private Button openMagisk;
+    private boolean showMagiskHelp;
     private boolean rootGranted;
     private Button roleButton;
     private Button dataButton;
@@ -123,6 +125,9 @@ public final class MainActivity extends Activity {
         rootAccess = button("Yêu cầu quyền root", 48);
         rootAccess.setOnClickListener(view -> requestRoot());
         content.addView(rootAccess, row(12));
+        openMagisk = button("Mở Magisk", 48);
+        openMagisk.setOnClickListener(view -> openMagisk());
+        content.addView(openMagisk, row(8));
         roleButton = button("Đổi vai trò nguồn USB", 48);
         roleButton.setOnClickListener(view -> requestRole());
         content.addView(roleButton, row(10));
@@ -191,7 +196,7 @@ public final class MainActivity extends Activity {
         if (busy || roleBusy) return;
         busy = true;
         setControls();
-        message.setText(rootGranted ? "Đang đọc trạng thái USB…" : "Đang chờ trình quản lý root xác nhận…");
+        message.setText("Đang kiểm tra quyền root và trạng thái USB…");
         RootClient.requestAccess(access -> {
             if (isDestroyed() || isFinishing()) return;
             busy = false;
@@ -201,8 +206,12 @@ public final class MainActivity extends Activity {
             showDriver(access.driver.state);
             renderRole(access.port);
             roleMessage.setText("");
-            message.setText(access.driver.problem == RootClient.Problem.NONE
-                    ? "Đã xác nhận quyền root và đọc trạng thái USB." : access.driver.problem.message);
+            showMagiskHelp = false;
+            if (access.driver.problem == RootClient.Problem.NONE) {
+                message.setText("Đã xác nhận quyền root và đọc trạng thái USB.");
+            } else {
+                showRootResult(access.driver.problem);
+            }
             setControls();
         });
     }
@@ -221,7 +230,7 @@ public final class MainActivity extends Activity {
         RootClient.State state = result.state;
         showDriver(state);
         if (result.problem != RootClient.Problem.NONE) {
-            message.setText(result.problem.message);
+            showRootResult(result.problem);
         } else if (result.confirmed) {
             message.setText("Đã xác nhận chế độ qua driver.");
         } else if (current == RootClient.Mode.CUSTOM) {
@@ -237,6 +246,35 @@ public final class MainActivity extends Activity {
         } else {
             refreshRole();
         }
+    }
+
+    private void showRootResult(RootClient.Problem problem) {
+        showMagiskHelp = problem == RootClient.Problem.ROOT
+                && MagiskManager.offerManualGrant(MagiskManager.detect(getPackageManager()), problem);
+        if (showMagiskHelp) {
+            boolean canOpen = MagiskManager.launcher(getPackageManager()) != null;
+            message.setText((canOpen ? "Magisk 31.1 trở lên cần cấp quyền trước." : "Hãy mở Magisk thủ công.")
+                    + " Vào Superuser → Thêm (+) → USB Power Control, cấp quyền rồi quay lại bấm Kiểm tra lại quyền root.");
+        } else if (problem == RootClient.Problem.ROOT) {
+            message.setText(problem.message + " Nếu dùng Magisk 31.1 trở lên, hãy cấp quyền trong Superuser rồi bấm lại.");
+        } else {
+            message.setText(problem.message);
+        }
+    }
+
+    private void openMagisk() {
+        Intent launch = MagiskManager.launcher(getPackageManager());
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // The manager may have been disabled or replaced since the last check.
+            }
+        }
+        showRootResult(RootClient.Problem.ROOT);
+        setControls();
+        showToast("Mở Magisk thủ công và vào Superuser để cấp quyền.");
     }
 
     private boolean lostAccess(RootClient.Problem problem) {
@@ -354,7 +392,10 @@ public final class MainActivity extends Activity {
                 boolean fallback = result != UsbRoles.Outcome.CONFIRMED;
                 if (dataChange) dataFallback = fallback;
                 else roleFallback = fallback;
-                if (lostAccess(driver.problem)) rootGranted = false;
+                if (lostAccess(driver.problem)) {
+                    rootGranted = false;
+                    showRootResult(driver.problem);
+                }
                 renderRole(rootGranted ? port : UsbRoles.Port.UNKNOWN);
                 showDriver(driver.state);
                 setControls();
@@ -392,6 +433,10 @@ public final class MainActivity extends Activity {
             styleButton(button, selected);
         }
         rootAccess.setVisibility(rootGranted ? View.GONE : View.VISIBLE);
+        rootAccess.setText(showMagiskHelp ? "Kiểm tra lại quyền root" : "Yêu cầu quyền root");
+        openMagisk.setVisibility(!rootGranted && showMagiskHelp
+                && MagiskManager.launcher(getPackageManager()) != null ? View.VISIBLE : View.GONE);
+        openMagisk.setEnabled(!busy && !roleBusy);
         rootAccess.setEnabled(!busy && !roleBusy);
         refresh.setVisibility(rootGranted ? View.VISIBLE : View.GONE);
         refresh.setEnabled(!busy && !roleBusy);
