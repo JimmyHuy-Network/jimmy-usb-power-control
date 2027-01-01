@@ -222,6 +222,30 @@ public final class UsbRolesTest {
         assertEquals("", filterPortManager("  port_manager={\n" + oversized + "\n  }\n"));
     }
 
+    @Test public void coupledDirectionRequiresPowerDeliveryAndAnExplicitNativePair() throws Exception {
+        String section = filterPortManager(fullDump("source", "host", false));
+        String marker = "USB_POWER_PARTNER=112:221\n";
+        String before = section + marker + "USB_POWER_PD=yes\n";
+        UsbRoles.Port limitedPc = UsbRoles.parse(section + marker + "USB_POWER_PD=no\n");
+        assertFalse(limitedPc.supportsCoupled(UsbRoles.Power.SOURCE, UsbRoles.Data.HOST));
+
+        UsbRoles.Port connected = UsbRoles.parse(before);
+        assertTrue(connected.supportsCoupled(UsbRoles.Power.SOURCE, UsbRoles.Data.HOST));
+        assertFalse(connected.canSwap);
+        String after = before.replaceFirst("power_role=sink", "power_role=source")
+                .replaceFirst("data_role=device", "data_role=host");
+        List<String> commands = new ArrayList<>();
+        UsbRoles.Outcome result = UsbRoles.swapDirection((command, timeout) -> {
+            commands.add(command);
+            if (commands.size() == 1) return ok(before);
+            if (commands.size() == 2) return ok("");
+            return ok(after);
+        }, connected, UsbRoles.Power.SOURCE, UsbRoles.Data.HOST, "");
+        assertEquals(UsbRoles.Outcome.CONFIRMED, result);
+        assertTrue(commands.get(1).contains("supports_usb_power_delivery"));
+        assertTrue(commands.get(1).endsWith("set-port-roles port0 source host"));
+    }
+
     private static String filterPortManager(String full) throws Exception {
         Process process = new ProcessBuilder("sh", "-c", UsbRoles.PORT_MANAGER_FILTER + "usb_port_manager").start();
         try (java.io.OutputStream stdin = process.getOutputStream()) {
