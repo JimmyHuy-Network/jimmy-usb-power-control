@@ -2,7 +2,7 @@ name: Android updater runtime
 
 on:
   push:
-    branches: ['main', 'feat/android-apk-updates', 'feat/android-usb-data-role', 'feat/android-root-request']
+    branches: ['main', 'feat/android-apk-updates', 'feat/android-usb-data-role', 'feat/android-root-request', 'feat/magisk-manual-root-grant']
     paths:
       - 'android/**'
       - '.github/workflows/android-updater-tests.yml'
@@ -58,7 +58,7 @@ jobs:
           apk=apk/Jimmy-USB-Power-Control-debug.apk
           "$tools/apksigner" verify "$apk"
           "$tools/aapt2" dump badging "$apk" > badging.txt
-          grep -F "package: name='io.jimmy.usbpower' versionCode='107' versionName='1.0.7'" badging.txt
+          grep -F "package: name='io.jimmy.usbpower' versionCode='108' versionName='1.0.8'" badging.txt
           (cd apk && sha256sum -c SHA256SUMS)
           printf 'Debug APK SHA-256: `%s`\n' "$(cut -d ' ' -f1 apk/SHA256SUMS)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
