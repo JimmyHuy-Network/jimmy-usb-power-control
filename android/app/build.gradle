@@ -1,5 +1,8 @@
 plugins { id 'com.android.application' }
 
+def fixtureVersionCode = providers.gradleProperty("apkFixtureVersionCode")
+def fixtureVersionName = providers.gradleProperty("apkFixtureVersionName")
+
 android {
     namespace 'io.jimmy.usbpower'
     compileSdk 35
@@ -14,9 +17,28 @@ android {
         testInstrumentationRunner 'io.jimmy.usbpower.StartupTest'
     }
 
+    buildTypes {
+        debug {
+            if (providers.gradleProperty("apkFixturePackage").isPresent()) {
+                applicationIdSuffix ".fixture"
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        if (fixtureVersionCode.isPresent()) {
+            variant.outputs.each { output ->
+                output.versionCode.set(fixtureVersionCode.get().toInteger())
+                output.versionName.set(fixtureVersionName.get())
+            }
+        }
     }
 }
 

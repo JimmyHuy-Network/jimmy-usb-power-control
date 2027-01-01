@@ -61,17 +61,19 @@ final class UpdateFlow {
         NETWORK.execute(() -> {
             try {
                 File file = updater.download(candidate);
-                showResult(() -> {
-                    verified = file;
-                    button.setText("Cài APK đã xác minh");
-                    offerInstall();
-                });
+                showResult(() -> showVerified(file));
             } catch (ApkUpdater.InvalidApk error) {
                 showResult(() -> message("APK không qua xác minh", error.getMessage()));
             } catch (Exception error) {
                 showResult(() -> message("Không tải được APK", "Kiểm tra mạng và dung lượng rồi thử lại."));
             }
         });
+    }
+
+    void showVerified(File file) {
+        verified = file;
+        button.setText("Cài APK đã xác minh");
+        offerInstall();
     }
 
     private void offerInstall() {
