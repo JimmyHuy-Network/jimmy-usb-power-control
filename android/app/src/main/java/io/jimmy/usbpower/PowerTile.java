@@ -7,20 +7,9 @@ import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
 public final class PowerTile extends TileService {
-    private int listeningSession;
-
     @Override public void onStartListening() {
         super.onStartListening();
-        int session = ++listeningSession;
-        update(RootClient.Mode.UNKNOWN);
-        RootClient.status(result -> {
-            if (session == listeningSession) update(result.state.mode);
-        });
-    }
-
-    @Override public void onStopListening() {
-        ++listeningSession;
-        super.onStopListening();
+        update(RootClient.visibleMode());
     }
 
     @Override public void onClick() {

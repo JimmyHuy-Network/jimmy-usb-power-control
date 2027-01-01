@@ -23,6 +23,10 @@ final class RootClient {
     private static final int OUTPUT_LIMIT = 4096;
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final Transport ROOT = RootClient::execute;
+    private static final String ACCESS_READBACK = "if [ -r " + CONTROL + " ]; then sh " + CONTROL
+            + " status; driver_result=$?; else driver_result=" + MODULE_MISSING + "; fi; "
+            + UsbRoles.PROBE + "; exit \"$driver_result\"";
+    private static volatile Mode visibleMode = Mode.UNKNOWN;
 
     enum Mode {
         NORMAL("normal", "Normal", "Cho phép nhận và cấp nguồn"),
@@ -49,7 +53,8 @@ final class RootClient {
 
     enum Problem {
         NONE(""),
-        ROOT("Không có quyền root. Kiểm tra mục Superuser trong Magisk."),
+        ROOT("Không có quyền root. Có thể quyền đã bị từ chối hoặc thu hồi."),
+        NO_SU("Không tìm thấy hoặc không chạy được su. Kiểm tra trình quản lý root."),
         MODULE("Không tìm thấy module Jimmy USB Power Control trong Magisk."),
         DRIVER("Không đọc được trạng thái driver USB."),
         TIMEOUT("Yêu cầu hết thời gian chờ. Kiểm tra quyền root và thử lại."),
@@ -99,11 +104,33 @@ final class RootClient {
     static final class Reply {
         final Problem problem;
         final String output;
+        final boolean rootVerified;
 
         Reply(Problem problem, String output) {
+            this(problem, output, false);
+        }
+
+        Reply(Problem problem, String output, boolean rootVerified) {
             this.problem = problem;
             this.output = output;
+            this.rootVerified = rootVerified;
         }
+    }
+
+    static final class Access {
+        final Result driver;
+        final UsbRoles.Port port;
+        final boolean granted;
+
+        Access(Result driver, UsbRoles.Port port, boolean granted) {
+            this.driver = driver;
+            this.port = port;
+            this.granted = granted;
+        }
+    }
+
+    interface AccessCallback {
+        void complete(Access result);
     }
 
     interface Callback {
@@ -116,8 +143,28 @@ final class RootClient {
 
     private RootClient() {}
 
-    static void status(Callback callback) {
-        submit(null, callback);
+    static void requestAccess(AccessCallback callback) {
+        Handler main = new Handler(Looper.getMainLooper());
+        WORK.execute(() -> {
+            Access access = probeAccess(command -> executeShell(command, 60));
+            main.post(() -> callback.complete(access));
+        });
+    }
+
+    static Access probeAccess(Transport transport) {
+        Reply reply = transport.run(ACCESS_READBACK);
+        Result driver = transact(command -> reply, null);
+        boolean granted = reply.rootVerified;
+        UsbRoles.Port port = granted ? UsbRoles.parse(reply.output) : UsbRoles.Port.UNKNOWN;
+        return new Access(driver, port, granted);
+    }
+
+    static void setVisibleMode(Mode mode) {
+        visibleMode = mode;
+    }
+
+    static Mode visibleMode() {
+        return visibleMode;
     }
 
     static void set(Mode mode, Callback callback) {
@@ -142,7 +189,7 @@ final class RootClient {
                 throw new IllegalArgumentException("Mode is not selectable");
             }
             change = transport.run("set " + requested.value);
-            if (change.problem == Problem.ROOT || change.problem == Problem.MODULE) {
+            if (change.problem == Problem.ROOT || change.problem == Problem.NO_SU || change.problem == Problem.MODULE) {
                 return new Result(State.UNKNOWN, change.problem, false);
             }
         }
@@ -212,34 +259,38 @@ final class RootClient {
         return "0".equals(value) || "1".equals(value);
     }
 
+    private static boolean hasRootMarker(String output) {
+        return output.startsWith(ROOT_MARKER + "\n") || output.contains("\n" + ROOT_MARKER + "\n");
+    }
+
     static Reply classify(int exitCode, String output) {
-        if (!output.startsWith(ROOT_MARKER + "\n") && !output.contains("\n" + ROOT_MARKER + "\n")) {
+        if (!hasRootMarker(output)) {
             return new Reply(Problem.ROOT, "");
         }
         if (exitCode == MODULE_MISSING) {
-            return new Reply(Problem.MODULE, "");
+            return new Reply(Problem.MODULE, "", true);
         }
-        if (output.length() >= OUTPUT_LIMIT) return new Reply(Problem.DRIVER, "");
+        if (output.length() >= OUTPUT_LIMIT) return new Reply(Problem.DRIVER, "", true);
         if (exitCode != 0) {
             for (String line : output.split("\\r?\\n")) {
                 switch (line) {
                     case "USB controller busy":
-                        return new Reply(Problem.MODULE_BUSY, "");
+                        return new Reply(Problem.MODULE_BUSY, "", true);
                     case "Connect USB first":
-                        return new Reply(Problem.CONNECT_USB, "");
+                        return new Reply(Problem.CONNECT_USB, "", true);
                     case "Charging can only be blocked above 15% battery.":
-                        return new Reply(Problem.BATTERY, "");
+                        return new Reply(Problem.BATTERY, "", true);
                     case "External USB limit detected. Check Android first.":
-                        return new Reply(Problem.EXTERNAL_LIMIT, "");
+                        return new Reply(Problem.EXTERNAL_LIMIT, "", true);
                     case "USB session changed or service unavailable. Check connection and reboot.":
-                        return new Reply(Problem.SERVICE, "");
+                        return new Reply(Problem.SERVICE, "", true);
                     default:
                         break;
                 }
             }
-            return new Reply(Problem.DRIVER, "");
+            return new Reply(Problem.DRIVER, "", true);
         }
-        return new Reply(Problem.NONE, output);
+        return new Reply(Problem.NONE, output, true);
     }
 
     static Result readStatus() {
@@ -263,7 +314,7 @@ final class RootClient {
                     + "; " + command)
                     .redirectErrorStream(true).start();
         } catch (IOException | SecurityException e) {
-            return new Reply(Problem.ROOT, "");
+            return new Reply(Problem.NO_SU, "");
         }
 
         FutureTask<String> output = new FutureTask<>(() -> collect(process.getInputStream()));

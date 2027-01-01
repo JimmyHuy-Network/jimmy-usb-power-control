@@ -108,6 +108,46 @@ public final class RootClientTest {
         assertFalse(result.confirmed);
     }
 
+    @Test public void explicitAccessUsesOneReadOnlyRequestAndVerifiesUidAndDriver() {
+        List<String> commands = new ArrayList<>();
+        RootClient.Access access = RootClient.probeAccess(command -> {
+            commands.add(command);
+            return RootClient.classify(0, "USB_POWER_ROOT_OK\n" + report("normal", "0", "0", "0"));
+        });
+        assertEquals(1, commands.size());
+        assertTrue(commands.get(0).contains("control.sh status"));
+        assertFalse(commands.get(0).contains("set-port-roles"));
+        assertTrue(access.granted);
+        assertEquals(RootClient.Mode.NORMAL, access.driver.state.mode);
+    }
+
+    @Test public void deniedMissingTimeoutAndRevokedRootNeverEnableDriver() {
+        RootClient.Reply[] failures = {
+                RootClient.classify(1, "Permission denied"),
+                RootClient.classify(90, ""),
+                new RootClient.Reply(RootClient.Problem.NO_SU, ""),
+                new RootClient.Reply(RootClient.Problem.TIMEOUT, "")
+        };
+        for (RootClient.Reply failure : failures) {
+            RootClient.Access access = RootClient.probeAccess(command -> failure);
+            assertFalse(access.granted);
+            assertEquals(RootClient.Mode.UNKNOWN, access.driver.state.mode);
+            assertEquals(failure.problem, access.driver.problem);
+        }
+        assertEquals(RootClient.Problem.ROOT, RootClient.transact(command ->
+                RootClient.classify(1, "Permission revoked"), RootClient.Mode.NORMAL).problem);
+    }
+
+    @Test public void retryCanGrantRootWhileMissingModuleKeepsModesDisabled() {
+        RootClient.Access first = RootClient.probeAccess(command -> RootClient.classify(1, "Denied"));
+        RootClient.Access retry = RootClient.probeAccess(command ->
+                RootClient.classify(91, "USB_POWER_ROOT_OK\n"));
+        assertFalse(first.granted);
+        assertTrue(retry.granted);
+        assertEquals(RootClient.Problem.MODULE, retry.driver.problem);
+        assertEquals(RootClient.Mode.UNKNOWN, retry.driver.state.mode);
+    }
+
     private static RootClient.Reply ok(String output) {
         return new RootClient.Reply(RootClient.Problem.NONE, output);
     }

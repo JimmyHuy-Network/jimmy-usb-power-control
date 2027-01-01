@@ -38,7 +38,17 @@ public final class StartupTest extends Instrumentation {
                 require(find(decor, "USB Power Control") != null, "Missing app title");
                 require(find(decor, "Vai trò nguồn  Unknown\nVai trò dữ liệu  Unknown") != null,
                         "Missing unknown roles without root");
-                require(findPrefix(decor, "Không có quyền root") != null, "Missing root-denied status");
+                require(findPrefix(decor, "Bấm Yêu cầu quyền root") != null, "Missing explicit root prompt");
+                View root = find(decor, "Yêu cầu quyền root");
+                require(root != null && root.isEnabled() && root.performClick(), "Could not request root");
+                require(!root.isEnabled(), "Root request must be disabled while waiting");
+            });
+            awaitAndAct(() -> {
+                require(findPrefix(decor, "Không có quyền root") != null
+                                || findPrefix(decor, "Không tìm thấy hoặc không chạy được su") != null,
+                        "Missing root failure feedback");
+                View retry = find(decor, "Yêu cầu quyền root");
+                require(retry != null && retry.isEnabled(), "Missing enabled root retry");
                 View data = find(decor, "Đổi thiết bị điều khiển USB");
                 require(data != null && !data.isEnabled(), "Unknown connection must not permit a native data swap");
                 View settings = find(decor, "Mở cài đặt USB");
