@@ -48,23 +48,31 @@ final class UsbRoles {
             this.value = value;
             this.label = label;
         }
+
+        Data opposite() {
+            if (this == HOST) return DEVICE;
+            if (this == DEVICE) return HOST;
+            return UNKNOWN;
+        }
     }
 
     enum Outcome { CONFIRMED, UNSUPPORTED, CONNECTION_CHANGED, FAILED, TIMEOUT, ROOT }
 
     static final class Port {
-        static final Port UNKNOWN = new Port(Power.UNKNOWN, Data.UNKNOWN, "", false);
+        static final Port UNKNOWN = new Port(Power.UNKNOWN, Data.UNKNOWN, "", false, false);
 
         final Power power;
         final Data data;
         final String partner;
         final boolean canSwap;
+        final boolean canSwapData;
 
-        Port(Power power, Data data, String partner, boolean canSwap) {
+        Port(Power power, Data data, String partner, boolean canSwap, boolean canSwapData) {
             this.power = power;
             this.data = data;
             this.partner = partner;
             this.canSwap = canSwap;
+            this.canSwapData = canSwapData;
         }
 
         boolean sameConnection(Port other) {
@@ -88,6 +96,18 @@ final class UsbRoles {
                 || target != confirmed.power.opposite()) {
             return Outcome.UNSUPPORTED;
         }
+        return swapPair(runner, confirmed, target, confirmed.data);
+    }
+
+    static Outcome swapData(Runner runner, Port confirmed, Data target, boolean supportedDevice) {
+        if (!supportedDevice || !confirmed.canSwapData || target == Data.UNKNOWN
+                || target != confirmed.data.opposite()) {
+            return Outcome.UNSUPPORTED;
+        }
+        return swapPair(runner, confirmed, confirmed.power, target);
+    }
+
+    private static Outcome swapPair(Runner runner, Port confirmed, Power power, Data data) {
         RootClient.Reply preflight = runner.run(PROBE, 7);
         if (preflight.problem == RootClient.Problem.TIMEOUT) return Outcome.TIMEOUT;
         if (preflight.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
@@ -98,9 +118,10 @@ final class UsbRoles {
                 || current.data != confirmed.data) {
             return Outcome.CONNECTION_CHANGED;
         }
-        if (!current.canSwap) return Outcome.UNSUPPORTED;
+        boolean supported = data == confirmed.data ? current.canSwap : current.canSwapData;
+        if (!supported) return Outcome.UNSUPPORTED;
 
-        RootClient.Reply change = runner.run(swapCommand(current, target), 7);
+        RootClient.Reply change = runner.run(swapCommand(current, power, data), 7);
         if (change.problem == RootClient.Problem.TIMEOUT) return Outcome.TIMEOUT;
         if (change.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
         if (change.problem != RootClient.Problem.NONE) return Outcome.FAILED;
@@ -110,16 +131,16 @@ final class UsbRoles {
         if (readback.problem == RootClient.Problem.ROOT) return Outcome.ROOT;
         if (readback.problem != RootClient.Problem.NONE) return Outcome.FAILED;
         Port after = parse(readback.output);
-        return after.sameConnection(confirmed) && after.power == target && after.data == confirmed.data
+        return after.sameConnection(confirmed) && after.power == power && after.data == data
                 ? Outcome.CONFIRMED : Outcome.FAILED;
     }
 
-    private static String swapCommand(Port port, Power target) {
+    private static String swapCommand(Port port, Power power, Data data) {
         // Check the same attachment and unchanged roles immediately before calling UsbService.
         return "[ \"$(" + PARTNER + " 2>/dev/null)\" = '" + port.partner + "' ] || exit 92; "
                 + requireRole("power_role", port.power.value)
                 + requireRole("data_role", port.data.value)
-                + "exec dumpsys -t 4 usb set-port-roles port0 " + target.value + " " + port.data.value;
+                + "exec dumpsys -t 4 usb set-port-roles port0 " + power.value + " " + data.value;
     }
 
     private static String requireRole(String node, String role) {
@@ -148,23 +169,27 @@ final class UsbRoles {
         Power power = power(powerRole);
         Data data = data(dataRole);
         if (power == Power.UNKNOWN || data == Data.UNKNOWN) return fallback(dump, partner);
-        boolean supported = false;
+        boolean supportsPower = false;
+        boolean supportsData = false;
         Matcher pair = ROLE_PAIR.matcher(combinations.isEmpty() ? "role_combinations={\n" + direct + "}\n"
                 : combinations);
         while (pair.find()) {
             if (power.opposite().value.equals(pair.group(1)) && data.value.equals(pair.group(2))) {
-                supported = true;
+                supportsPower = true;
+            }
+            if (power.value.equals(pair.group(1)) && data.opposite().value.equals(pair.group(2))) {
+                supportsData = true;
             }
         }
-        boolean canSwap = supported && !partner.isEmpty()
-                && "true".equals(field(port, "can_change_power_role"));
-        return new Port(power, data, partner, canSwap);
+        boolean canSwap = supportsPower && "true".equals(field(port, "can_change_power_role"));
+        boolean canSwapData = supportsData && "true".equals(field(port, "can_change_data_role"));
+        return new Port(power, data, partner, canSwap, canSwapData);
     }
 
     private static Port fallback(String dump, String partner) {
         Power power = power(activeRole(field(dump, "USB_POWER_POWER")));
         Data data = data(activeRole(field(dump, "USB_POWER_DATA")));
-        return new Port(power, data, partner, false);
+        return new Port(power, data, partner, false, false);
     }
 
     private static String activeRole(String value) {

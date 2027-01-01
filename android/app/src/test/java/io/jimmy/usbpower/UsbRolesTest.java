@@ -119,6 +119,67 @@ public final class UsbRolesTest {
         assertEquals(UsbRoles.Power.UNKNOWN, UsbRoles.parse(fallback.substring(fallback.indexOf('\n') + 1)).power);
     }
 
+    @Test public void dataToggleUsesNativeCommandOnceInBothDirectionsWithoutChangingPower() {
+        for (UsbRoles.Data current : new UsbRoles.Data[]{UsbRoles.Data.HOST, UsbRoles.Data.DEVICE}) {
+            UsbRoles.Data target = current.opposite();
+            String before = dataDump(current, target, true);
+            List<String> commands = new ArrayList<>();
+            UsbRoles.Outcome outcome = UsbRoles.swapData((command, timeout) -> {
+                commands.add(command);
+                if (commands.size() == 1) return ok(before);
+                if (commands.size() == 2) return ok("");
+                return ok(dataDump(target, current, true));
+            }, UsbRoles.parse(before), target, true);
+            assertEquals(UsbRoles.Outcome.CONFIRMED, outcome);
+            assertEquals(3, commands.size());
+            assertTrue(commands.get(1).endsWith("set-port-roles port0 sink " + target.value));
+            assertFalse(commands.get(0).contains("set-port-roles"));
+            assertFalse(commands.get(2).contains("set-port-roles"));
+        }
+    }
+
+    @Test public void readOnlyFallbackAndCoupledDataSwapsNeverWrite() {
+        String before = dataDump(UsbRoles.Data.DEVICE, UsbRoles.Data.HOST, true);
+        for (String snapshot : new String[] {
+                before.replace("can_change_data_role=true", "can_change_data_role=false"),
+                before.replace("          power_role=sink\n          data_role=host",
+                        "          power_role=source\n          data_role=host"),
+                "USB_POWER_PARTNER=112:221\nUSB_POWER_POWER=source [sink]\nUSB_POWER_DATA=host [device]\n"}) {
+            UsbRoles.Port port = UsbRoles.parse(snapshot);
+            assertFalse(port.canSwapData);
+            assertEquals(UsbRoles.Outcome.UNSUPPORTED, UsbRoles.swapData((command, timeout) -> {
+                throw new AssertionError(command);
+            }, port, UsbRoles.Data.HOST, true));
+        }
+    }
+
+    @Test public void disconnectDuringPreflightDoesNotSendNativeSwap() {
+        UsbRoles.Port shown = UsbRoles.parse(dataDump(UsbRoles.Data.DEVICE, UsbRoles.Data.HOST, true));
+        assertEquals(UsbRoles.Outcome.CONNECTION_CHANGED, UsbRoles.swapData((command, timeout) -> {
+            assertFalse(command.contains("set-port-roles"));
+            return ok("");
+        }, shown, UsbRoles.Data.HOST, true));
+    }
+
+    @Test public void readbackRejectsUnexpectedPowerChange() {
+        String before = dataDump(UsbRoles.Data.DEVICE, UsbRoles.Data.HOST, true);
+        List<String> commands = new ArrayList<>();
+        UsbRoles.Outcome result = UsbRoles.swapData((command, timeout) -> {
+            commands.add(command);
+            if (commands.size() == 1) return ok(before);
+            if (commands.size() == 2) return ok("");
+            return ok(dataDump(UsbRoles.Data.HOST, UsbRoles.Data.DEVICE, true).replace("power_role=sink", "power_role=source"));
+        }, UsbRoles.parse(before), UsbRoles.Data.HOST, true);
+        assertEquals(UsbRoles.Outcome.FAILED, result);
+        assertEquals(3, commands.size());
+    }
+
+    private static String dataDump(UsbRoles.Data current, UsbRoles.Data target, boolean changeable) {
+        return dump("sink", current.value, "sink", target.value, PARTNER, false)
+                .replace("    can_change_power_role=false\n",
+                        "    can_change_power_role=false\n    can_change_data_role=" + changeable + "\n");
+    }
+
     private static RootClient.Reply ok(String text) {
         return new RootClient.Reply(RootClient.Problem.NONE, text);
     }

@@ -30,3 +30,7 @@ Workflow tạo artifact có APK ký phát hành, `apk-update.json` và `SHA256SU
 ```sh
 gh release create apk-v1.0.5 Jimmy-USB-Power-Control.apk apk-update.json SHA256SUMS --latest=false --target <commit-da-duyet>
 ```
+
+### Thiết bị điều khiển USB
+
+Host nghĩa là điện thoại này điều khiển USB, còn Device nghĩa là thiết bị ở đầu kia điều khiển. Nút đổi chỉ hoạt động khi Android xác nhận hỗ trợ tổ hợp giữ nguyên Source/Sink. App hỏi xác nhận rồi đọc lại vai trò. Nếu quyền đổi không xác minh được, mở Cài đặt Android → Thiết bị đã kết nối → USB.
