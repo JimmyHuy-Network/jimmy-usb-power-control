@@ -23,7 +23,7 @@ public final class UsbRolesTest {
         assertEquals(UsbRoles.Data.DEVICE, state.data);
         assertTrue(state.canSwap);
         assertEquals(1, commands.size());
-        assertTrue(commands.get(0).contains("dumpsys -t 4 usb ports"));
+        assertTrue(commands.get(0).contains("dumpsys -t 2 usb ports"));
         assertFalse(commands.get(0).contains("set-port-roles"));
     }
 
