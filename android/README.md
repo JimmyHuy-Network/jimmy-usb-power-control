@@ -18,3 +18,15 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
 APK ở `app/build/outputs/apk/debug/app-debug.apk`. Package là `io.jimmy.usbpower` và cần Android 8.0 (API 26) trở lên. Khả năng điều khiển USB phụ thuộc module, driver và thiết bị.
+
+## Cập nhật APK
+
+Nút **Kiểm tra cập nhật APK** đọc kênh GitHub Releases `apk-vX.Y.Z`. App hỏi trước khi tải, rồi xác minh SHA-256, package, versionCode và chữ ký khớp bản đang cài. Trình cài đặt Android yêu cầu xác nhận. Để chuyển từ APK debug sang bản ký phát hành, có thể cần gỡ app debug một lần.
+
+Chạy workflow **Prepare signed Android APK** sau khi được duyệt. Cấu hình môi trường GitHub Actions `android-apk-signing` với keystore phát hành được giữ riêng và các secret `ANDROID_APK_KEYSTORE_BASE64`, `ANDROID_APK_KEYSTORE_PASSWORD`, `ANDROID_APK_KEY_ALIAS`, `ANDROID_APK_KEY_PASSWORD`. Đặt biến `ANDROID_APK_SIGNER_SHA256` thành SHA-256 chứng chỉ đã duyệt. Dùng cùng chứng chỉ cho các bản cập nhật tiếp theo.
+
+Workflow tạo artifact có APK ký phát hành, `apk-update.json` và `SHA256SUMS`. Sau khi kiểm duyệt, maintainer tạo release APK riêng với `make_latest=false` để URL cập nhật Magisk tiếp tục trỏ đến bản module. Ví dụ với bản APK 1.0.5 đã duyệt:
+
+```sh
+gh release create apk-v1.0.5 Jimmy-USB-Power-Control.apk apk-update.json SHA256SUMS --latest=false --target <commit-da-duyet>
+```

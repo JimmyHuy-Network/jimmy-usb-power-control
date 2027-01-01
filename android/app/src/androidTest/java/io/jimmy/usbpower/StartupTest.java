@@ -12,8 +12,11 @@ import android.view.inspector.WindowInspector;
 import android.widget.TextView;
 
 public final class StartupTest extends Instrumentation {
+    private boolean testUpdater;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        testUpdater = "true".equals(arguments.getString("updater"));
         start();
     }
 
@@ -50,7 +53,8 @@ public final class StartupTest extends Instrumentation {
                 require(decor.isAttachedToWindow() && find(decor, "USB Power Control") != null,
                         "App left the screen after the role dialog was cancelled");
             });
-            result.putString("stream", "\nOK (1 test)\n");
+            if (testUpdater) new UpdateInstallProbe(this, activity).run();
+            result.putString("stream", testUpdater ? "\nOK (2 tests)\n" : "\nOK (1 test)\n");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", "\n" + android.util.Log.getStackTraceString(failure));
@@ -60,7 +64,7 @@ public final class StartupTest extends Instrumentation {
         }
     }
 
-    private void awaitAndAct(Runnable check) {
+    void awaitAndAct(Runnable check) {
         long deadline = SystemClock.uptimeMillis() + 8000;
         AssertionError[] failure = new AssertionError[1];
         do {
@@ -78,7 +82,7 @@ public final class StartupTest extends Instrumentation {
         throw failure[0];
     }
 
-    private static View findWindowPrefix(String prefix) {
+    static View findWindowPrefix(String prefix) {
         for (View window : WindowInspector.getGlobalWindowViews()) {
             if (!window.isAttachedToWindow() || !window.isShown()) continue;
             View match = findPrefix(window, prefix);
