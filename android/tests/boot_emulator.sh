@@ -57,4 +57,4 @@ if ((consecutive < 3)); then
   exit 1
 fi
 adb shell wm dismiss-keyguard
-bash android/tests/emulator_smoke.sh "$api"
+bash "${SMOKE_SCRIPT:-android/tests/emulator_smoke.sh}" "$api"
