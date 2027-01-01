@@ -13,8 +13,8 @@ build() {
   )
   cp android/app/build/outputs/apk/debug/app-debug.apk "android-update-fixtures/$file"
 }
-build 106 1.0.6 same-signer.apk
-build 106 1.0.6 wrong-package.apk -PapkFixturePackage=true
+build 107 1.0.7 same-signer.apk
+build 107 1.0.7 wrong-package.apk -PapkFixturePackage=true
 build 104 1.0.4 downgrade.apk
 
 # This ephemeral key is for the rejection fixture, never for distribution.

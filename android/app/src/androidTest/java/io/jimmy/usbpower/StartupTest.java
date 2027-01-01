@@ -39,6 +39,8 @@ public final class StartupTest extends Instrumentation {
                 require(find(decor, "Vai trò nguồn  Unknown\nVai trò dữ liệu  Unknown") != null,
                         "Missing unknown roles without root");
                 require(findPrefix(decor, "Không có quyền root") != null, "Missing root-denied status");
+                View data = find(decor, "Đổi thiết bị điều khiển USB");
+                require(data != null && !data.isEnabled(), "Unknown connection must not permit a native data swap");
                 View settings = find(decor, "Mở cài đặt USB");
                 require(settings != null && settings.isEnabled() && settings.performClick(),
                         "USB settings fallback was not available");
